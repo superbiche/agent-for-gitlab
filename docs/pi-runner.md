@@ -16,6 +16,10 @@ error, never a silent fall back to OpenCode.
    `Z_API_KEY` (a zai provider needs a `models.json` entry), `AZURE_RESOURCE_NAME` (Pi's azure provider reads
    `AZURE_OPENAI_*`), Bedrock profiles. These stay on OpenCode.
 
+On the GitHub lane (`github-utils/ai-agent.yml`), `AGENT_HARNESS` and `PI_MODEL` are repository variables that
+the workflow passes through its `--preserve-env` list. The runner image must carry Pi: on lugus, `arc-runner-ai`
+v5 and later (infra `servers/lugus/infra/arc/runner-image-ai/`).
+
 Pin back: unset `AGENT_HARNESS` (or set `opencode`), or pin the previous image tag. Both harnesses are in the image.
 
 ## Contract (what the scripts guarantee on either harness)
