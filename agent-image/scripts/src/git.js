@@ -57,36 +57,111 @@ export function currentBranch() {
   }).trim();
 }
 
-export function ensureBranch(context) {
+// `checkout -B` and `reset --hard` discard work, so they only run in a
+// throwaway checkout. CI=true is that signal: GitLab CI and GitHub Actions set
+// it. Anywhere else (the local-test recipe run against a real checkout) the
+// runner never moves a branch pointer nor resets, and a sync it cannot
+// complete stops the run instead of working on an unknown tree.
+export function isEphemeralCheckout(env = process.env) {
+  return env.CI === "true";
+}
+
+const SYNC_GIT_OPTIONS = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
+
+function git(args) {
+  return execFileSync("git", args, SYNC_GIT_OPTIONS);
+}
+
+// What git said, not just "Command failed": the last lines of stderr.
+function gitFailure(error) {
+  const stderr = String(error?.stderr || "").trim();
+  const detail = stderr || String(error?.message || error || "unknown error").trim();
+  return detail.split("\n").slice(-6).join("\n").slice(-1200);
+}
+
+function localBranchExists(branch) {
+  try {
+    git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function rebaseInProgress() {
+  return ["rebase-merge", "rebase-apply"].some(name => {
+    try {
+      return existsSync(path.resolve(git(["rev-parse", "--git-path", name]).trim()));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function ensureBranch(context, { env = process.env } = {}) {
   const cur = currentBranch();
   if (cur !== context.branch) {
     logger.info(`Checking out branch '${context.branch}' (was '${cur}')`);
-    execFileSync("git", ["checkout", "-B", context.branch], { encoding: "utf8" });
-  }
-
-  pullWithToken(context);
-}
-
-export function pullWithToken(context) {
-  const remoteUrl = `https://${context.host}/${context.projectPath}.git`;
-  logger.start(`Pulling latest changes from ${context.host}/${context.projectPath}...`);
-  try {
-    // Use rebase strategy to handle divergent branches
-    execFileSync("git", ["pull", "--rebase", remoteUrl, context.branch], { encoding: "utf8" });
-    setRemote(context);
-  } catch (error) {
-    logger.warn("Pull with rebase failed, trying fetch and reset...");
-    try {
-      // Fetch the remote branch
-      execFileSync("git", ["fetch", remoteUrl, context.branch], { encoding: "utf8" });
-      // Reset to the remote branch (this will lose local commits, but that's ok for an agent)
-      execFileSync("git", ["reset", "--hard", "FETCH_HEAD"], { encoding: "utf8" });
-      setRemote(context);
-      logger.info("Successfully synced with remote branch");
-    } catch (fallbackError) {
-      logger.warn("All pull strategies failed, branch might not exist remotely yet");
+    if (isEphemeralCheckout(env)) {
+      git(["checkout", "-B", context.branch]);
+    } else if (localBranchExists(context.branch)) {
+      git(["checkout", context.branch]);
+    } else {
+      git(["checkout", "-b", context.branch]);
     }
   }
+
+  pullWithToken(context, { env });
+}
+
+export function pullWithToken(context, { env = process.env } = {}) {
+  const remoteUrl = `https://${context.host}/${context.projectPath}.git`;
+  const source = `${context.host}/${context.projectPath} branch ${context.branch}`;
+  logger.start(`Pulling latest changes from ${context.host}/${context.projectPath}...`);
+  const rebaseBefore = rebaseInProgress();
+  let pullError = null;
+  try {
+    // Use rebase strategy to handle divergent branches
+    git(["pull", "--rebase", remoteUrl, context.branch]);
+  } catch (error) {
+    pullError = gitFailure(error);
+  }
+  if (pullError === null) {
+    setRemote(context);
+    return;
+  }
+
+  // Undo only a rebase this pull started; never one that was already there.
+  let abortNote = "";
+  if (!rebaseBefore && rebaseInProgress()) {
+    try {
+      git(["rebase", "--abort"]);
+    } catch (error) {
+      abortNote = `; rebase --abort also failed: ${gitFailure(error)}`;
+    }
+  }
+
+  if (!isEphemeralCheckout(env)) {
+    throw new Error(
+      `git sync failed: pull --rebase from ${source} failed: ${pullError}${abortNote}. ` +
+      "Outside CI (CI is not \"true\") the runner does not fall back to reset --hard, " +
+      "which would discard local commits and uncommitted work" +
+      (abortNote ? "; the rebase this pull started could not be undone, see above." : "; the checkout is left as it was."),
+    );
+  }
+
+  logger.warn(`Pull with rebase failed (${pullError}); CI checkout is ephemeral, resetting to the remote branch`);
+  try {
+    git(["fetch", remoteUrl, context.branch]);
+    git(["reset", "--hard", "FETCH_HEAD"]);
+  } catch (error) {
+    throw new Error(
+      `git sync failed: pull --rebase from ${source} failed: ${pullError}${abortNote}; ` +
+      `then fetch + reset --hard failed: ${gitFailure(error)}. The checkout state is unknown, so the run stops.`,
+    );
+  }
+  setRemote(context);
+  logger.info("Synced with the remote branch by reset --hard");
 }
 
 function setRemote(context) {

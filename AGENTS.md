@@ -88,3 +88,4 @@ AI_DRY_RUN=1 DIRECT_PROMPT=review AI_RESOURCE_TYPE=mr AI_RESOURCE_ID=7 node ai-r
 - Do not run live GitLab, deployment, or LLM calls during offline implementation.
 - Do not print secret values; use variable names only.
 - Keep review posting deterministic in Node.
+- Git sync (`agent-image/scripts/src/git.js`) runs `checkout -B` and the `reset --hard` fallback only when `CI=true`. Anywhere else, including the local-test recipe against a real checkout, it never moves a branch pointer or resets, and a sync that fails stops the run with the git error. In CI, a sync where every attempt fails stops the run too (`handleError` posts the ❌ comment).
