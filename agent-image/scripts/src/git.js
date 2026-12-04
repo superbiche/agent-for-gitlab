@@ -68,15 +68,19 @@ export function isEphemeralCheckout(env = process.env) {
 
 const SYNC_GIT_OPTIONS = { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] };
 
-function git(args) {
-  return execFileSync("git", args, SYNC_GIT_OPTIONS);
+function git(args, cwd) {
+  return execFileSync("git", args, cwd ? { ...SYNC_GIT_OPTIONS, cwd } : SYNC_GIT_OPTIONS);
 }
 
-// What git said, not just "Command failed": the last lines of stderr.
+// What git said, not just "Command failed": stderr, then stdout (where a
+// rebase prints its CONFLICT lines), without git's hint lines.
 function gitFailure(error) {
-  const stderr = String(error?.stderr || "").trim();
-  const detail = stderr || String(error?.message || error || "unknown error").trim();
-  return detail.split("\n").slice(-6).join("\n").slice(-1200);
+  const lines = [error?.stderr, error?.stdout]
+    .flatMap(stream => String(stream || "").split("\n"))
+    .map(line => line.trimEnd())
+    .filter(line => line.trim() !== "" && !/^\s*hint:/.test(line));
+  const detail = lines.length > 0 ? lines : [String(error?.message || error || "unknown error").trim()];
+  return detail.slice(-12).join("\n").slice(-1500);
 }
 
 function localBranchExists(branch) {
@@ -88,14 +92,49 @@ function localBranchExists(branch) {
   }
 }
 
-function rebaseInProgress() {
-  return ["rebase-merge", "rebase-apply"].some(name => {
-    try {
-      return existsSync(path.resolve(git(["rev-parse", "--git-path", name]).trim()));
-    } catch {
-      return false;
-    }
-  });
+function gitPathExists(name, cwd) {
+  try {
+    return existsSync(path.resolve(cwd || process.cwd(), git(["rev-parse", "--git-path", name], cwd).trim()));
+  } catch {
+    return false;
+  }
+}
+
+function rebaseInProgress(cwd) {
+  return gitPathExists("rebase-merge", cwd) || gitPathExists("rebase-apply", cwd);
+}
+
+const OPERATIONS = [
+  ["rebase-merge", "a rebase"],
+  ["rebase-apply", "a rebase or am"],
+  ["MERGE_HEAD", "a merge"],
+  ["CHERRY_PICK_HEAD", "a cherry-pick"],
+  ["REVERT_HEAD", "a revert"],
+  ["BISECT_LOG", "a bisect"],
+];
+
+// Outside CI a switch must not strand work. Not in the middle of a rebase,
+// merge, cherry-pick, revert or bisect (a commit made during it is on no
+// branch, and the operation would continue on the wrong one), and not from a
+// detached HEAD whose commit no local branch holds: git only warns that it
+// leaves commits behind, on a stderr nobody reads.
+function refuseUnsafeSwitch(current, branch) {
+  const operation = OPERATIONS.find(([name]) => gitPathExists(name));
+  if (operation) {
+    throw new Error(
+      `git sync failed: ${operation[1]} is in progress; outside CI the runner does not switch to ${branch} ` +
+      "in the middle of it. Finish or abort it, then run again.",
+    );
+  }
+  if (current !== "HEAD") return;
+  const holders = git(["for-each-ref", "--contains", "HEAD", "--format=%(refname)", "refs/heads"]).trim();
+  if (holders === "") {
+    const sha = git(["rev-parse", "--short", "HEAD"]).trim();
+    throw new Error(
+      `git sync failed: HEAD is detached at ${sha} and no local branch holds it; outside CI the runner does not ` +
+      `switch to ${branch}, which would leave that commit on no branch. Put it on a branch, then run again.`,
+    );
+  }
 }
 
 export function ensureBranch(context, { env = process.env } = {}) {
@@ -104,10 +143,9 @@ export function ensureBranch(context, { env = process.env } = {}) {
     logger.info(`Checking out branch '${context.branch}' (was '${cur}')`);
     if (isEphemeralCheckout(env)) {
       git(["checkout", "-B", context.branch]);
-    } else if (localBranchExists(context.branch)) {
-      git(["checkout", context.branch]);
     } else {
-      git(["checkout", "-b", context.branch]);
+      refuseUnsafeSwitch(cur, context.branch);
+      git(localBranchExists(context.branch) ? ["checkout", context.branch] : ["checkout", "-b", context.branch]);
     }
   }
 
@@ -118,24 +156,27 @@ export function pullWithToken(context, { env = process.env } = {}) {
   const remoteUrl = `https://${context.host}/${context.projectPath}.git`;
   const source = `${context.host}/${context.projectPath} branch ${context.branch}`;
   logger.start(`Pulling latest changes from ${context.host}/${context.projectPath}...`);
-  const rebaseBefore = rebaseInProgress();
+  // Every step runs at the top level: a conflicting rebase can delete the
+  // directory the run started in, and git cannot run from a deleted directory.
+  const top = git(["rev-parse", "--show-toplevel"]).trim();
+  const rebaseBefore = rebaseInProgress(top);
   let pullError = null;
   try {
     // Use rebase strategy to handle divergent branches
-    git(["pull", "--rebase", remoteUrl, context.branch]);
+    git(["pull", "--rebase", remoteUrl, context.branch], top);
   } catch (error) {
     pullError = gitFailure(error);
   }
   if (pullError === null) {
-    setRemote(context);
+    setRemote(context, top);
     return;
   }
 
   // Undo only a rebase this pull started; never one that was already there.
   let abortNote = "";
-  if (!rebaseBefore && rebaseInProgress()) {
+  if (!rebaseBefore && rebaseInProgress(top)) {
     try {
-      git(["rebase", "--abort"]);
+      git(["rebase", "--abort"], top);
     } catch (error) {
       abortNote = `; rebase --abort also failed: ${gitFailure(error)}`;
     }
@@ -150,28 +191,37 @@ export function pullWithToken(context, { env = process.env } = {}) {
     );
   }
 
+  if (abortNote) {
+    // A reset under a rebase that is still open would report success on a
+    // detached HEAD with the branch left where it was.
+    throw new Error(
+      `git sync failed: pull --rebase from ${source} failed: ${pullError}${abortNote}. ` +
+      "The checkout state is unknown, so the run stops.",
+    );
+  }
+
   logger.warn(`Pull with rebase failed (${pullError}); CI checkout is ephemeral, resetting to the remote branch`);
   try {
-    git(["fetch", remoteUrl, context.branch]);
-    git(["reset", "--hard", "FETCH_HEAD"]);
+    git(["fetch", remoteUrl, context.branch], top);
+    git(["reset", "--hard", "FETCH_HEAD"], top);
   } catch (error) {
     throw new Error(
       `git sync failed: pull --rebase from ${source} failed: ${pullError}${abortNote}; ` +
       `then fetch + reset --hard failed: ${gitFailure(error)}. The checkout state is unknown, so the run stops.`,
     );
   }
-  setRemote(context);
+  setRemote(context, top);
   logger.info("Synced with the remote branch by reset --hard");
 }
 
-function setRemote(context) {
+function setRemote(context, cwd) {
   // Set default remote and branch for push
   const remoteUrl = `https://${context.host}/${context.projectPath}.git`;
   try {
-    execFileSync("git", ["remote", "remove", "origin"], { encoding: "utf8" });
+    execFileSync("git", ["remote", "remove", "origin"], { encoding: "utf8", cwd });
   } catch { }
   logger.info(`Setting remote 'origin' to ${remoteUrl}`);
-  execFileSync("git", ["remote", "add", "origin", remoteUrl], { encoding: "utf8" });
+  execFileSync("git", ["remote", "add", "origin", remoteUrl], { encoding: "utf8", cwd });
 }
 
 export function isInsideGitRepo() {
