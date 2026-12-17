@@ -10,7 +10,8 @@ variables:
   REVIEW_SCORING: agents
   REVIEW_LANG: en
   REVIEW_AUDIENCE: self
-  OPENCODE_MODEL: deepseek/deepseek-v4-flash
+  # Pi model id; group/project variables and the webhook's pipeline variables outrank it.
+  PI_MODEL: deepseek/deepseek-flash
 ai_webhook_handler:
   stage: ai
   image: $AI_AGENT_IMAGE

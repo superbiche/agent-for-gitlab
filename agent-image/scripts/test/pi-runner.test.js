@@ -236,7 +236,7 @@ test("glob lists only the approved inventory", () => {
 });
 
 // --- invocation -----------------------------------------------------------------------
-const riskContext = (extra = {}) => ({ opencodeModel: "deepseek/deepseek-flash", sourcePolicy: { repo: process.cwd(), allowed: ["src/pi.js"], excluded: [] }, ...extra });
+const riskContext = (extra = {}) => ({ model: "deepseek/deepseek-flash", sourcePolicy: { repo: process.cwd(), allowed: ["src/pi.js"], excluded: [] }, ...extra });
 test("risk invocation: tool selection, no project resources, no network side channels, minimal environment", () => {
   const saved = { gitlab: process.env.GITLAB_TOKEN, github: process.env.GITHUB_TOKEN, ci: process.env.CI_JOB_TOKEN, ds: process.env.DEEPSEEK_API_KEY };
   Object.assign(process.env, { GITLAB_TOKEN: "x", GITHUB_TOKEN: "x", CI_JOB_TOKEN: "x", DEEPSEEK_API_KEY: "model-key" });
@@ -265,14 +265,14 @@ test("risk invocation: tool selection, no project resources, no network side cha
   }
 });
 test("risk invocation refuses other providers and a temporary directory inside a Git worktree", () => {
-  assert.throws(() => piRiskInvocation(riskContext({ opencodeModel: "anthropic/x" })), /DeepSeek/);
+  assert.throws(() => piRiskInvocation(riskContext({ model: "anthropic/x" })), /DeepSeek/);
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = process.cwd();
   try { assert.throws(() => piRiskInvocation(riskContext()), /outside any Git worktree/); }
   finally { previous === undefined ? delete process.env.TMPDIR : (process.env.TMPDIR = previous); }
 });
-test("generic invocation matches OpenCode's --pure --auto: default tools, no extension, no project approval", () => {
-  const args = piGenericArgs({ opencodeModel: "anthropic/claude-sonnet-5-5" });
+test("generic invocation: default tools, no extension, no project approval", () => {
+  const args = piGenericArgs({ model: "anthropic/claude-sonnet-5-5" });
   assert(args.includes("--no-extensions") && args.includes("--no-approve") && args.includes("--offline") && args.includes("--no-mcp") && !args.includes("--tools"));
   assert.equal(args[args.indexOf("--model") + 1], "anthropic/claude-sonnet-5-5");
 });
@@ -296,7 +296,7 @@ async function withFake(opts, fn) {
   process.env.PATH = `${dir}:${path}`; delete process.env.PI_BIN;
   try { return await fn(dir); } finally { process.env.PATH = path; if (bin !== undefined) process.env.PI_BIN = bin; }
 }
-const genericContext = () => ({ opencodeModel: "anthropic/claude-sonnet-5-5", reviewProfile: "standard", agentPrompt: "", usage: [], harness: "pi" });
+const genericContext = () => ({ model: "anthropic/claude-sonnet-5-5", reviewProfile: "standard", agentPrompt: "", usage: [], harness: "pi" });
 
 test("a successful Pi call returns the text and records per-call usage", async () => {
   await withFake({ stream: ok }, async dir => {
@@ -326,34 +326,71 @@ test("a non-zero exit fails the run and keeps the steps already paid for", async
 });
 test("a model Pi does not know fails before any model call, naming the cause", async () => {
   await withFake({ stream: ok, models: "anthropic  other-model" }, async dir => {
-    await assert.rejects(runPi({ ...genericContext(), opencodeModel: "anthropic/claude-sonnet-4-20250514" }, "x", { captureOutput: true }), /pi does not know model anthropic\/claude-sonnet-4-20250514/);
+    await assert.rejects(runPi({ ...genericContext(), model: "anthropic/claude-sonnet-4-20250514" }, "x", { captureOutput: true }), /pi does not know model anthropic\/claude-sonnet-4-20250514/);
     assert.equal(existsSync(join(dir, "argv")), false);
   });
 });
 
 // --- selection ----------------------------------------------------------------------
-test("the harness is selected by configuration; OpenCode stays the default and a typo is an error", () => {
+test("Pi is the only harness: unset or \"pi\" runs Pi, \"opencode\" names the retirement, a typo is an error", () => {
   const saved = process.env.AGENT_HARNESS;
   try {
-    delete process.env.AGENT_HARNESS; assert.equal(buildContext().harness, "opencode");
-    process.env.AGENT_HARNESS = ""; assert.equal(buildContext().harness, "opencode");
+    delete process.env.AGENT_HARNESS; assert.equal(buildContext().harness, "pi");
+    process.env.AGENT_HARNESS = ""; assert.equal(buildContext().harness, "pi");
     process.env.AGENT_HARNESS = " Pi "; assert.equal(buildContext().harness, "pi");
+    validateConfig({ ...buildContext(), dryRun: true });
     // Building the context never throws; validation (inside the runner's error path) does.
+    process.env.AGENT_HARNESS = "OpenCode";
+    const retired = buildContext();
+    assert.throws(() => validateConfig({ ...retired, dryRun: true }), /AGENT_HARNESS "opencode" is no longer supported: OpenCode was retired/);
+    assert.throws(() => runAgent(retired, "x"), /OpenCode was retired/);
     process.env.AGENT_HARNESS = "pie";
     const context = buildContext();
     assert.throws(() => validateConfig({ ...context, dryRun: true }), /Unknown AGENT_HARNESS "pie"/);
     assert.throws(() => runAgent(context, "x"), /Unknown AGENT_HARNESS/);
   } finally { saved === undefined ? delete process.env.AGENT_HARNESS : (process.env.AGENT_HARNESS = saved); }
 });
-test("PI_MODEL overrides the webhook's OPENCODE_MODEL for Pi only", () => {
+test("PI_MODEL names the model; OPENCODE_MODEL is still read as its deprecated alias", () => {
   const saved = { h: process.env.AGENT_HARNESS, m: process.env.OPENCODE_MODEL, p: process.env.PI_MODEL };
   try {
+    delete process.env.AGENT_HARNESS;
     process.env.OPENCODE_MODEL = "deepseek/deepseek-v4-flash"; process.env.PI_MODEL = "deepseek/deepseek-flash";
-    delete process.env.AGENT_HARNESS; assert.equal(buildContext().opencodeModel, "deepseek/deepseek-v4-flash");
-    process.env.AGENT_HARNESS = "opencode"; assert.equal(buildContext().opencodeModel, "deepseek/deepseek-v4-flash");
-    process.env.AGENT_HARNESS = "pi"; assert.equal(buildContext().opencodeModel, "deepseek/deepseek-flash");
-    delete process.env.PI_MODEL; assert.equal(buildContext().opencodeModel, "deepseek/deepseek-v4-flash");
+    assert.deepEqual([buildContext().model, buildContext().modelSource], ["deepseek/deepseek-flash", "PI_MODEL"]);
+    delete process.env.PI_MODEL;
+    assert.deepEqual([buildContext().model, buildContext().modelSource], ["deepseek/deepseek-v4-flash", "OPENCODE_MODEL"]);
+    process.env.PI_MODEL = "deepseek/deepseek-flash"; delete process.env.OPENCODE_MODEL;
+    assert.deepEqual([buildContext().model, buildContext().modelSource], ["deepseek/deepseek-flash", "PI_MODEL"]);
+    delete process.env.PI_MODEL;
+    assert.equal(buildContext().model, undefined);
+    assert.throws(() => validateConfig({ ...buildContext(), dryRun: false, gitlabToken: "t", projectId: "1", projectPath: "g/p" }), /Missing PI_MODEL/);
   } finally { for (const [k, v] of [["AGENT_HARNESS", saved.h], ["OPENCODE_MODEL", saved.m], ["PI_MODEL", saved.p]]) v === undefined ? delete process.env[k] : (process.env[k] = v); }
+});
+test("a job that names its model only through OPENCODE_MODEL logs the deprecation and runs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "alias-model-"));
+  const artifact = join(dir, "ai-output.json");
+  try {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../ai-runner.js", import.meta.url))], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, OPENCODE_MODEL: "deepseek/deepseek-flash", AI_DRY_RUN: "1", AI_OUTPUT_PATH: artifact, DIRECT_PROMPT: "review", AI_RESOURCE_TYPE: "mr", AI_RESOURCE_ID: "7" },
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.match(result.stdout + result.stderr, /OPENCODE_MODEL, a deprecated alias of PI_MODEL/);
+    assert.equal(JSON.parse(readFileSync(artifact, "utf8")).success, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test("AGENT_HARNESS=opencode ends in the runner's error path with the retirement message", () => {
+  const dir = mkdtempSync(join(tmpdir(), "retired-harness-"));
+  const artifact = join(dir, "ai-output.json");
+  try {
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("../ai-runner.js", import.meta.url))], {
+      cwd: dir, encoding: "utf8",
+      env: { PATH: process.env.PATH, AGENT_HARNESS: "opencode", AI_DRY_RUN: "1", AI_OUTPUT_PATH: artifact, DIRECT_PROMPT: "review" },
+    });
+    assert.equal(result.status, 1);
+    const output = JSON.parse(readFileSync(artifact, "utf8"));
+    assert.equal(output.success, false);
+    assert.match(output.error, /OpenCode was retired/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test("an unknown harness ends in the runner's error path: exit 1, a fresh failed artifact, no stack trace", () => {
   const dir = mkdtempSync(join(tmpdir(), "bad-harness-"));
@@ -383,17 +420,11 @@ test("a Pi run cut off by output-token exhaustion fails even though the output f
     assert.equal(summarizeUsage(context.usage).total.complete, false);
   });
 });
-test("runAgent routes to the configured CLI", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "fake-both-"));
-  writeFileSync(join(dir, "opencode"), `#!/bin/sh\nif [ "$1" = models ]; then echo anthropic/claude-sonnet-5-5; exit 0; fi\ncat >/dev/null\necho '{"type":"text","part":{"type":"text","text":"from-opencode"}}'\n`);
-  chmodSync(join(dir, "opencode"), 0o755);
-  const path = process.env.PATH, bin = process.env.PI_BIN;
-  const pi = fakePi({ stream: ok });
-  process.env.PATH = `${dir}:${pi}:${path}`; delete process.env.PI_BIN;
-  try {
-    assert.match(await runAgent({ ...genericContext(), harness: "opencode" }, "x", { captureOutput: true }), /from-opencode/);
+test("runAgent runs Pi when AGENT_HARNESS is unset or pi", async () => {
+  await withFake({ stream: ok }, async () => {
     assert.match(await runAgent(genericContext(), "x", { captureOutput: true }), /add\(\)/);
-  } finally { process.env.PATH = path; if (bin !== undefined) process.env.PI_BIN = bin; }
+    assert.match(await runAgent({ ...genericContext(), harness: undefined }, "x", { captureOutput: true }), /add\(\)/);
+  });
 });
 
 // --- the extension loaded into Pi ---------------------------------------------------

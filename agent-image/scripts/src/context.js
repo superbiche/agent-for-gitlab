@@ -33,13 +33,10 @@ export function buildContext() {
     branch: process.env.AI_BRANCH,
     email: process.env.AI_GITLAB_EMAIL,
     username: process.env.AI_GITLAB_USERNAME || process.env.AI_GITHUB_USERNAME,
-    // Agent harness behind the runner: "opencode" (default) or "pi". The model variable keeps its name.
+    // Agent harness behind the runner: Pi, the only one since OpenCode's retirement (K22).
     harness: normalizeHarness(process.env.AGENT_HARNESS),
-    // The webhook sets OPENCODE_MODEL as a pipeline variable, which outranks project variables. For Pi
-    // the model id differs (Pi's catalogue), so PI_MODEL, which the webhook never sends, overrides it
-    // when AGENT_HARNESS=pi. OpenCode jobs ignore it.
-    opencodeModel: normalizeHarness(process.env.AGENT_HARNESS) === "pi" && process.env.PI_MODEL ? process.env.PI_MODEL : process.env.OPENCODE_MODEL,
-    // Shared by reference with routed model contexts; one entry per opencode call.
+    ...modelSetting(process.env),
+    // Shared by reference with routed model contexts; one entry per model call.
     usage: [],
     agentPrompt: combinedPrompt,
     gitlabToken: process.env.GITLAB_TOKEN,
@@ -84,10 +81,20 @@ function positiveInt(value, fallback) {
 }
 
 // The value is kept as given (lower-cased): validateConfig, which runs inside the runner's
-// error path, rejects an unknown one, so the failure reaches the merge request and the result
-// artifact instead of ending as a stack trace before either exists. An unknown value must
-// never select the default harness: a workflow that asked for Pi and mistyped it would
-// otherwise run OpenCode without saying so.
+// error path, rejects anything but "pi" (a leftover "opencode" included), so the failure
+// reaches the merge request and the result artifact instead of ending as a stack trace
+// before either exists. Unset means Pi.
 function normalizeHarness(value) {
-  return String(value || "").trim().toLowerCase() || "opencode";
+  return String(value || "").trim().toLowerCase() || "pi";
+}
+
+// PI_MODEL names the model (a `provider/model` id from Pi's catalogue). OPENCODE_MODEL is
+// its deprecated alias, still read because live consumers send it: the webhook sets it as
+// a pipeline variable, and a workflow may set nothing else. PI_MODEL wins when both are
+// set (a project variable that must outrank the webhook's value). modelSource names the
+// variable used so the runner can log the deprecation.
+function modelSetting(env) {
+  if (env.PI_MODEL) return { model: env.PI_MODEL, modelSource: "PI_MODEL" };
+  if (env.OPENCODE_MODEL) return { model: env.OPENCODE_MODEL, modelSource: "OPENCODE_MODEL" };
+  return { model: undefined, modelSource: undefined };
 }

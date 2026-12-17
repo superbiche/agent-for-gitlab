@@ -55,7 +55,7 @@ const mutations = [
   ["offline-flag-risk", "src/pi.js", '"--mode", "json", "--no-session", "--offline",\n        "--no-extensions"', '"--mode", "json", "--no-session",\n        "--no-extensions"'],
   ["offline-env", "src/pi.js", 'PI_OFFLINE: "1", ', ""],
   ["non-git-cwd", "src/pi.js", "gitProbe.status !== 128 ||", "false &&"],
-  ["provider-restriction", "src/pi.js", 'if (!context.opencodeModel.startsWith("deepseek/")) throw', "if (false) throw"],
+  ["provider-restriction", "src/pi.js", 'if (!context.model.startsWith("deepseek/")) throw', "if (false) throw"],
   ["glob-inventory", "src/pi-guard.js", "allowed.filter(file =>", "[...allowed, '/etc/hostname'].filter(file =>"],
   // finding 1: Pi opens another file than the one the guard approved
   ["spelling-refused", "src/pi-guard.js", "|| piRewrites(raw)) return null", ") return null"],
@@ -88,11 +88,14 @@ const mutations = [
   ["flag-no-context-files", "src/pi.js", '"--no-context-files", ', ""],
   ["flag-no-mcp", "src/pi.js", '"--no-context-files", "--no-mcp", "--no-approve",', '"--no-context-files", "--no-approve",'],
   ["flag-no-mcp-generic", "src/pi.js", '"--no-extensions", "--no-mcp", "--no-approve", "--model"', '"--no-extensions", "--no-approve", "--model"'],
-  // selection and default
-  ["harness-default", "src/context.js", '|| "opencode";', '|| "pi";'],
-  ["harness-typo-validate", "src/config.js", "if (![\"opencode\", \"pi\"].includes(context.harness)) throw", "if (false) throw"],
-  ["harness-typo-dispatch", "src/harness.js", "context.harness === \"opencode\" || context.harness === undefined", "true"],
-  ["pi-model-override", "src/context.js", '=== "pi" && process.env.PI_MODEL ?', "=== \"opencode\" && process.env.PI_MODEL ?"],
+  // selection, default, retirement and the model alias
+  ["harness-default", "src/context.js", '|| "pi";', '|| "opencode";'],
+  ["harness-typo-validate", "src/config.js", "if (context.harness !== HARNESS) throw", "if (false) throw"],
+  ["harness-typo-dispatch", "src/harness.js", "context.harness === HARNESS || context.harness === undefined", "true"],
+  ["harness-retirement-message", "src/harness.js", 'if (harness === "opencode") return', "if (false) return"],
+  ["opencode-model-alias", "src/context.js", 'if (env.OPENCODE_MODEL) return', "if (false) return"],
+  ["pi-model-precedence", "src/context.js", 'if (env.PI_MODEL) return { model: env.PI_MODEL, modelSource: "PI_MODEL" };\n', ""],
+  ["opencode-model-deprecation-log", "src/runner.js", 'if (context.modelSource === "OPENCODE_MODEL") {', "if (false) {"],
   ["model-known", "src/pi.js", "if (!listed.includes(model)) throw", "if (false) throw"],
 ];
 

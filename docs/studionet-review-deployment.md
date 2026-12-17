@@ -2,6 +2,8 @@
 
 This checklist is for deploying the review-capable `@ai` runner to StudioNet GitLab.
 
+> **Client constraint.** StudioNet's mirror (`studionet` remote) runs a version from before OpenCode's retirement and its runs use OpenCode. This repository's `main` is Pi-only since 2026-12-17: do not push it to the `studionet` remote until the client accepts Pi (operator ruling 2026-11-28). The rest of this checklist describes that mirror's version, not `main`.
+
 ## Build And Publish Agent Image
 
 This repo is mirrored to `studio-net/gitlab-review-agent` on gitlab.gedeon.im. Its own pipeline (root `.gitlab-ci.yml`, dind) builds and pushes both images to the project registry on every branch push:

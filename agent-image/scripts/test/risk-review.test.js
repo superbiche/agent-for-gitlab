@@ -25,44 +25,6 @@ test("review context paginates diffs and notes instead of silently reviewing onl
   } finally { globalThis.fetch=original; }
 });
 
-import { riskInvocation, parseRiskEvents } from "../src/opencode.js";
-import { readFileSync, rmSync, existsSync } from "node:fs";
-import { relative, resolve } from "node:path";
-test("risk permissions match OpenCode worktree-relative reads and deny commands/untracked files", () => {
-  const invocation=riskInvocation({opencodeModel:"deepseek/deepseek-v4-flash", sourcePolicy:{repo:process.cwd(),allowed:["src/review.js"],excluded:[]}});
-  try {
-    const config=JSON.parse(readFileSync(invocation.options.env.OPENCODE_CONFIG,"utf8"));
-    const key=relative("/",resolve("src/review.js"));
-    assert.equal(config.permission.read[key],"allow");
-    assert.equal(config.permission.read["*"],"deny");
-    assert.equal(config.permission["*"],"deny");
-    assert.equal(config.permission.edit[relative("/","/tmp/review-findings.json")],"allow");
-    assert.equal(existsSync(resolve(invocation.options.cwd,".git")),false);
-    assert.equal(invocation.options.env.GITLAB_TOKEN,undefined);
-    assert.notEqual(invocation.options.env.HOME, invocation.options.cwd);
-    assert.equal(invocation.options.env.OPENCODE_DISABLE_PROJECT_CONFIG,"true");
-  } finally {rmSync(invocation.isolationRoot,{recursive:true,force:true});}
-});
-
-test("risk isolation refuses a temporary directory inside a Git worktree", () => {
-  const previous=process.env.TMPDIR;
-  process.env.TMPDIR=process.cwd();
-  try { assert.throws(()=>riskInvocation({opencodeModel:"deepseek/deepseek-v4-flash", sourcePolicy:{repo:process.cwd(),allowed:["src/review.js"],excluded:[]}}),/outside any Git worktree/); }
-  finally { if(previous===undefined) delete process.env.TMPDIR; else process.env.TMPDIR=previous; }
-});
-
-test("model inspection claims and denied or unrelated reads cannot certify source inspection",()=>{
-  const policy={repo:"/repo",allowed:["a.js"]};
-  const text={type:"text",part:{text:'{"inspected":["a.js"],"issues":[],"limitations":[]}'}};
-  const read=(filePath,status="completed")=>({type:"tool_use",part:{tool:"read",state:{input:{filePath},status}}});
-  const events=(...items)=>items.map(JSON.stringify).join("\n");
-  for(const output of [events(text),events(read("/repo/a.js","error"),text),events(read("/tmp/review-findings.json"),text)]) assert.throws(()=>parseRiskEvents(output,policy,"/work"),/no successful/);
-  const result=parseRiskEvents(events(read("/repo/a.js"),read("/repo/b.js","error"),text),policy,"/work");
-  assert.deepEqual(result.reads,["a.js"]);
-  assert.deepEqual(result.failedReads,["b.js"]);
-  assert.equal(result.text,text.part.text);
-});
-
 import { validateReviewDiffs } from "../src/review.js";
 import { buildContext } from "../src/context.js";
 import { validateConfig } from "../src/config.js";

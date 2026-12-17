@@ -51,7 +51,7 @@ export async function runReview(context) {
       if (compression) logger.info(`Diff compressed: ~${compression.estimated_tokens_before} -> ~${compression.estimated_tokens_after} tokens, ${compression.included_files} file(s) with patches`);
     }
     const modelContext = selectReviewModel(context, reviewData);
-    if (modelContext !== context) logger.info(`Small MR routed to ${modelContext.opencodeModel}`);
+    if (modelContext !== context) logger.info(`Small MR routed to ${modelContext.model}`);
     const rawFindings = context.dryRun
       ? normalizeFindings(reviewData.findings)
       : await findIssues(modelContext, reviewData, focus);
@@ -76,7 +76,7 @@ export async function runReview(context) {
 
     if (context.dryRun) {
       const summary = formatSummary(context, reviewData.mr, filtered, postPlan, [], reviewData.diffCompression);
-      const result = { dryRun: true, threshold, model: modelContext.opencodeModel, compression: reviewData.diffCompression, postPlan, summary };
+      const result = { dryRun: true, threshold, model: modelContext.model, compression: reviewData.diffCompression, postPlan, summary };
       logger.info(JSON.stringify(result, null, 2));
       return result;
     }
@@ -93,7 +93,7 @@ export async function runReview(context) {
       prompt: context.prompt,
       branch: context.branch,
       review: true,
-      model: modelContext.opencodeModel,
+      model: modelContext.model,
       diff_compression: reviewData.diffCompression || undefined,
       head_sha: reviewData.mr.diff_refs?.head_sha,
       usage: summarizeUsage(context.usage),
@@ -115,7 +115,7 @@ export function selectReviewModel(context, reviewData) {
   }
   const diffs = reviewData.diffs || [];
   if (diffs.length > context.reviewSmallMaxFiles || changedLineCount(diffs) > context.reviewSmallMaxLines) return context;
-  return { ...context, opencodeModel: context.reviewSmallModel };
+  return { ...context, model: context.reviewSmallModel };
 }
 
 async function prefetchReviewData(context) {
@@ -137,7 +137,7 @@ async function findIssues(context, reviewData, focus) {
     focus,
     outputPath: "/tmp/review-findings.json",
   });
-  const parsed = await runJsonOpencode(context, prompt, "/tmp/review-findings.json", "findings");
+  const parsed = await runJsonAgent(context, prompt, "/tmp/review-findings.json", "findings");
   if (context.reviewProfile === "risk") validateRiskFindings(parsed);
   return normalizeFindings(parsed);
 }
@@ -148,11 +148,11 @@ async function scoreIssues(context, reviewData, findings) {
     findings,
     outputPath: "/tmp/review-scores.json",
   });
-  const scores = await runJsonOpencode(context, prompt, "/tmp/review-scores.json", "scores");
+  const scores = await runJsonAgent(context, prompt, "/tmp/review-scores.json", "scores");
   return applyScores(findings, scores, context.reviewProfile === "risk");
 }
 
-async function runJsonOpencode(context, prompt, filePath, label) {
+async function runJsonAgent(context, prompt, filePath, label) {
   rmSync(filePath, { force: true });
   let output = await runAgent(context, prompt, { captureOutput: true, label });
   try {
@@ -236,7 +236,7 @@ function parseModelJson(output, filePath, label) {
     if (match) { try { return JSON.parse(match[1]); } catch { throw new Error(`Malformed ${label} JSON; raw output suppressed.`); } }
   }
 
-  throw new Error(`Could not parse ${label} JSON from opencode output`);
+  throw new Error(`Could not parse ${label} JSON from the agent output`);
 }
 
 function normalizeFindings(input) {
@@ -354,7 +354,7 @@ export function buildDiffPosition(diffs, finding, diffRefs, context = { platform
 }
 
 function formatInlineComment(finding, context) {
-  if (context.reviewProfile === "risk") return `**${finding.severity_hint}: ${finding.title}** (confidence ${finding.confidence}/100)\n\n${finding.description}\n\n**Evidence:** ${finding.evidence}\n\n**Proposed remedy:** ${finding.suggestion}\n\n-- ${context.opencodeModel}`;
+  if (context.reviewProfile === "risk") return `**${finding.severity_hint}: ${finding.title}** (confidence ${finding.confidence}/100)\n\n${finding.description}\n\n**Evidence:** ${finding.evidence}\n\n**Proposed remedy:** ${finding.suggestion}\n\n-- ${context.model}`;
   const emoji = tierFor(finding.confidence).emoji;
   const evidence = finding.evidence ? `\n\n**Evidence**: ${finding.evidence}` : "";
   return `${emoji} **${finding.title}** (Confidence: ${finding.confidence}/100)
@@ -505,7 +505,7 @@ export function validateRiskFindings(value) {
 }
 
 function formatRiskSummary(context, mr, findings, postPlan, noteLinks) {
-  const lines = ["## AI risk review", "", `Reviewed head: \`${mr.diff_refs?.head_sha}\``, `Trigger note: ${context.triggerNoteId || "unavailable"}`, `Pipeline: ${context.pipelineUrl || "unavailable"}`, `Model: ${context.opencodeModel} | Confidence threshold: ${THRESHOLDS[context.reviewMode]} | Scoring: ${context.reviewScoring}`, ""];
+  const lines = ["## AI risk review", "", `Reviewed head: \`${mr.diff_refs?.head_sha}\``, `Trigger note: ${context.triggerNoteId || "unavailable"}`, `Pipeline: ${context.pipelineUrl || "unavailable"}`, `Model: ${context.model} | Confidence threshold: ${THRESHOLDS[context.reviewMode]} | Scoring: ${context.reviewScoring}`, ""];
   lines.push(findings.issues.length ? `**${findings.issues.length} finding(s) to triage.**` : "**No findings above the confidence threshold. This is not merge approval.**", "");
   for (const f of findings.issues) lines.push(`- **${f.severity_hint}: ${f.title}** — ${linkForFinding(f, postPlan, noteLinks)} (confidence ${f.confidence}/100)`);
   lines.push("", "### Inspected (model-reported)", "", ...findings.inspected.map(s => `- ${s}`));
@@ -517,7 +517,7 @@ function formatRiskSummary(context, mr, findings, postPlan, noteLinks) {
       : `- Public source: ${e.url} (SHA-256 ${e.sha256}, ${e.bytes} bytes).`));
   }
   lines.push("", "### Limitations", "", ...(findings.limitations.length ? findings.limitations.map(s => `- ${s}`) : ["- Static review; no runtime verification unless explicitly evidenced above."]));
-  lines.push("", "Severity describes impact; confidence describes certainty. Verify each finding and its remedy against the deployed path before fixing. Architectural changes require operator ruling.", "", `-- ${context.opencodeModel}`);
+  lines.push("", "Severity describes impact; confidence describes certainty. Verify each finding and its remedy against the deployed path before fixing. Architectural changes require operator ruling.", "", `-- ${context.model}`);
   return lines.join("\n");
 }
 

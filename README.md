@@ -2,7 +2,7 @@
 
 ![Comments Showcase](./docs/assets/header.png)
 
-This fork runs an AI assistant from GitLab CI when the webhook app sees an `@ai` comment. The webhook in `gitlab-app/` starts a pipeline; the agent image runs `opencode` and posts results back to the MR or issue through GitLab REST.
+This fork runs an AI assistant from GitLab CI when the webhook app sees an `@ai` comment. The webhook in `gitlab-app/` starts a pipeline; the agent image runs Pi (`@earendil-works/pi-coding-agent`, the only harness since OpenCode's retirement on 2026-12-17; see [docs/pi-runner.md](docs/pi-runner.md)) and posts results back to the MR or issue through GitLab REST.
 
 ## Current Architecture
 
@@ -12,7 +12,7 @@ This fork runs an AI assistant from GitLab CI when the webhook app sees an `@ai`
 GitLab comment "@ai ..."
   -> webhook app triggers a CI job with DIRECT_PROMPT and AI_* variables
   -> agent-image ai-runner clones/checks out the target branch
-  -> generic requests run opencode once and post stdout as a note
+  -> generic requests run Pi once and post its answer as a note
   -> "review" requests run deterministic MR review orchestration
 ```
 
@@ -29,8 +29,8 @@ The opt-in `risk` profile adds evidence-focused second opinions with separate im
 For `@ai review` on a merge request, the runner:
 
 1. Fetches MR metadata, `diff_refs`, diffs, and existing notes through GitLab REST.
-2. Runs opencode with `prompts/review/find.md` to produce candidate findings JSON.
-3. Runs opencode with `prompts/review/score.md` when `REVIEW_SCORING=agents`.
+2. Runs Pi with `prompts/review/find.md` to produce candidate findings JSON.
+3. Runs Pi with `prompts/review/score.md` when `REVIEW_SCORING=agents`.
 4. Filters findings in Node using the mode threshold: `loose=80`, `strict=60`, `excessive=40`.
 5. Posts inline DiffNotes when a valid diff position can be mapped.
 6. Falls back to a plain MR note per finding when GitLab rejects an inline position.
@@ -46,7 +46,7 @@ Build the image from the repository root so the top-level `prompts/` directory i
 docker build -f agent-image/Dockerfile -t ai-agent .
 ```
 
-The image uses `node:22-bookworm-slim`, installs pinned `glab` and `opencode-ai`, copies `agent-image/scripts/`, and copies `prompts/` to `/opt/agent/prompts/`.
+The image uses `node:22-bookworm-slim`, installs pinned `glab`, `gh`, TruffleHog and Pi (locked by `agent-image/pi-bootstrap/package-lock.json`), copies `agent-image/scripts/`, and copies `prompts/` to `/opt/agent/prompts/`.
 
 ## CI Template
 
@@ -56,7 +56,8 @@ Required CI variables:
 
 - `AI_AGENT_IMAGE`: fork-built agent image.
 - `GITLAB_TOKEN`: masked token with GitLab API access.
-- `OPENCODE_MODEL`: `provider/model`, for example `deepseek/<model-id>`.
+- `PI_MODEL`: `provider/model` from Pi's catalogue (`pi --list-models`), for example `deepseek/deepseek-flash`. `OPENCODE_MODEL` is still read as a deprecated alias (the job logs a warning); `PI_MODEL` wins when both are set.
+- `AGENT_HARNESS`: optional; unset or `pi`. `opencode` or any other value fails the job at start.
 - Provider key for the selected model, for DeepSeek use `DEEPSEEK_API_KEY`.
 
 Review variables:
@@ -80,6 +81,8 @@ StudioNet target variables:
 - `OPENCODE_MODEL=deepseek/<model-id>`
 - `DEEPSEEK_API_KEY` set as a masked secret
 
+StudioNet runs its own mirror of this repository, on a version from before OpenCode's retirement. A Pi-only version must not be pushed to that mirror until the client accepts Pi.
+
 ## GitHub Lane
 
 The same webhook app also serves `/webhook/github`: an `@ai review` comment on a pull request triggers a `repository_dispatch` (type `ai-agent`) and the consumer workflow runs `ai-runner`. Copy [github-utils/ai-agent.yml](./github-utils/ai-agent.yml) into the consumer repo as `.github/workflows/ai-agent.yml`, set `runs-on` to the consumer's runner scale set and wire the provider key into its `env`. The reference consumer is `superbiche/rio-grande`.
@@ -99,12 +102,12 @@ Each credential comes from `<NAME>_FILE` or `<NAME>`, never both. The app reads 
 
 Consumer repository secrets:
 
-- `DEEPSEEK_API_KEY`: the DeepSeek key. `OPENCODE_MODEL` is not a secret here; the webhook app sends it in the dispatch payload.
+- `DEEPSEEK_API_KEY`: the DeepSeek key. `OPENCODE_MODEL` is not a secret here; the webhook app sends it in the dispatch payload and the runner reads it as the deprecated alias of `PI_MODEL`. A repository variable `PI_MODEL` overrides it.
 - `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY`: optional, for `anthropic/<model>` (e.g. `anthropic/claude-sonnet-5-5`) and `openrouter/<vendor>/<model>` (e.g. `openrouter/openai/gpt-6-luna`).
 
-Switch provider by changing `OPENCODE_MODEL` in the webhook pod's `ai-webhook-env` Secret and restarting the deployment; the consumer needs that provider's key. The `risk` profile is DeepSeek-only. The Anthropic key is the Bitwarden item "Anthropic API Key - Max Michel - Github CI Reviews" (Console organization on the Max plan's monthly API credits, spend-capped), mapped as `ANTHROPIC_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/anthropic-github-ci-reviews.env`, installed the same way as the DeepSeek key.
+Switch provider with the consumer's `PI_MODEL` repository variable, or by changing `OPENCODE_MODEL` in the webhook pod's `ai-webhook-env` Secret and restarting the deployment; the id must be one Pi knows, and the consumer needs that provider's key. The `risk` profile is DeepSeek-only. The Anthropic key is the Bitwarden item "Anthropic API Key - Max Michel - Github CI Reviews" (Console organization on the Max plan's monthly API credits, spend-capped), mapped as `ANTHROPIC_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/anthropic-github-ci-reviews.env`, installed the same way as the DeepSeek key.
 
-Every captured opencode call logs a `Usage <label>:` line (tokens, cache and USD cost as priced by opencode's model registry), and `ai-output.json` carries `usage.total` plus per-call entries, including on failed runs. A failed call is marked `complete: false` and counts only the steps it finished, so its cost is a lower bound; `usage.total.complete` says whether any call failed.
+Every Pi call logs a `Usage <label>:` line (tokens, cache and USD cost as priced by Pi's model catalogue), and `ai-output.json` carries `usage.total` plus per-call entries, including on failed runs. A failed call is marked `complete: false` and counts only the steps it finished, so its cost is a lower bound; `usage.total.complete` says whether any call failed.
 
 The GitHub CI DeepSeek key is the dedicated Bitwarden item "DeepSeek API Key - Github CI", mapped as `DEEPSEEK_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/deepseek-github-ci.env`. It is distinct from the workstation DeepSeek key; do not share them. The webhook app never holds a provider key. To rotate, update the Bitwarden item, then pipe the value on stdin into every consumer repo:
 
@@ -117,7 +120,7 @@ Do not pass `--body -`: `gh secret set` then stores the literal `-`. Check with 
 
 ## Webhook App
 
-The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the pipeline variables it forwards, including `DIRECT_PROMPT`, `OPENCODE_AGENT_PROMPT`, `OPENCODE_MODEL`, and `AI_*` values.
+The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the pipeline variables it forwards, including `DIRECT_PROMPT`, `OPENCODE_AGENT_PROMPT`, `OPENCODE_MODEL`, and `AI_*` values. The two `OPENCODE_*` names are the webhook's historical names; the Pi runner still reads both (`OPENCODE_MODEL` as the deprecated alias of `PI_MODEL`).
 
 Webhook variables to check for deployment:
 
@@ -166,7 +169,7 @@ The test covers added lines, context lines, renamed files, deleted lines, and mi
 - No live GitLab, deployment, or LLM calls are required for local tests.
 - Large MRs may exceed model context in thorough mode; v1 documents this but does not chunk diffs.
 - Inline DiffNotes depend on GitLab accepting the position object. The runner falls back to plain MR notes when a position is unmappable or rejected.
-- The generic `@ai <anything>` path captures opencode stdout and posts it as a note.
+- The generic `@ai <anything>` path captures Pi's answer and posts it as a note.
 
 ### Native secret policy for risk reviews
 
@@ -208,4 +211,4 @@ https://github.com/trufflesecurity/trufflehog/releases/download/v3.97.0/truffleh
 
 Risk-profile read-only investigation includes approved-source content search, public HTTPS documentation, locked dependency source and exact-head published CI/test summaries. See [Unicstay investigation policy](docs/unicstay-review-deployment.md#read-only-investigation) for access boundaries and evidence limits.
 
-For risk-tool changes, also run `node agent-image/scripts/checks/investigation-runtime.mjs` from the repository root with OpenCode 1.18.18 and TruffleHog 3.97.0 available. This offline probe uses a local mock provider with the real CLI and image-owned tools; it verifies allowed source search/read and managed tool-output reads, excluded-file/adjacent-state/private-address denials, and absence of shell tools. Run the same probe in the built image from a committed fixture workspace before deployment.
+For risk-tool changes, also run `PI_BIN=<pinned pi> node agent-image/scripts/checks/pi-risk-runtime.mjs` and `node agent-image/scripts/verification/pi-mutations.mjs` (with the Pi install of `agent-image/pi-bootstrap`); see [docs/pi-runner.md](docs/pi-runner.md). The probe uses a scripted local model server with the real Pi and the image-owned tools.

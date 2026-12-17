@@ -1,35 +1,42 @@
-# Pi runner (alternative to OpenCode)
+# Pi runner
 
-The runner can drive Pi (`@earendil-works/pi-coding-agent`, pinned 1.5.2) instead of OpenCode.
-OpenCode stays the default; a job opts in with `AGENT_HARNESS=pi`. An unknown value is an
-error, never a silent fall back to OpenCode.
+The runner drives Pi (`@earendil-works/pi-coding-agent`, pinned 1.5.2 by `agent-image/pi-bootstrap/package-lock.json`).
+Pi is the only harness: OpenCode was retired from the image on 2026-12-17 (campaign K22). `AGENT_HARNESS` may be
+unset or `pi`; `opencode` fails the job at start with a message naming the retirement, and any other value fails it
+as unknown. There is no fall back.
 
-## Switching a workflow (owner's steps, in order)
+## Model variables
 
-1. Pin the image tag that ships Pi (it is not published by this change; the operator builds and pins it).
-2. Set `AGENT_HARNESS=pi` in the job. Nothing else in the pipeline or repository changes.
-3. Re-express the model. `OPENCODE_MODEL` keeps its name and its `provider/model` shape, but the id must be one
-   Pi knows (`pi --list-models`); Pi's catalogue differs from OpenCode's. Example: `deepseek/deepseek-v4-flash`
-   becomes `deepseek/deepseek-flash`. A model Pi does not know fails before any model call.
-3b. When the model comes from the webhook (a pipeline variable that outranks project variables), set `PI_MODEL` as a project variable instead: with `AGENT_HARNESS=pi` it replaces `OPENCODE_MODEL`; OpenCode jobs ignore it. `REVIEW_SMALL_MODEL` is not translated.
-4. Keep the provider key variable (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...). Not carried:
-   `Z_API_KEY` (a zai provider needs a `models.json` entry), `AZURE_RESOURCE_NAME` (Pi's azure provider reads
-   `AZURE_OPENAI_*`), Bedrock profiles. These stay on OpenCode.
+- `PI_MODEL`: the model, a `provider/model` id from Pi's catalogue (`pi --list-models`), e.g. `deepseek/deepseek-flash`.
+  A model Pi does not know fails before any model call.
+- `OPENCODE_MODEL`: deprecated alias, still read because the webhook sends it as a pipeline variable (GitLab) or in the
+  dispatch payload (GitHub), and a consumer may set nothing else. The job logs a deprecation warning when the model
+  comes from it. `PI_MODEL` wins when both are set; set `PI_MODEL` when the webhook's value is not a Pi id.
+  `REVIEW_SMALL_MODEL` is not translated.
+- Provider key variables (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are unchanged. Not
+  supported by Pi in this image: `Z_API_KEY` (a zai provider needs a `models.json` entry), `AZURE_RESOURCE_NAME`
+  (Pi's azure provider reads `AZURE_OPENAI_*`), Bedrock profiles.
 
 On the GitHub lane (`github-utils/ai-agent.yml`), `AGENT_HARNESS` and `PI_MODEL` are repository variables that
 the workflow passes through its `--preserve-env` list. The runner image must carry Pi: on lugus, `arc-runner-ai`
 v5 and later (infra `servers/lugus/infra/arc/runner-image-ai/`).
 
-Pin back: unset `AGENT_HARNESS` (or set `opencode`), or pin the previous image tag. Both harnesses are in the image.
+Pin back: pin an image tag or digest from before the retirement; that is the only way back to OpenCode.
 
-## Contract (what the scripts guarantee on either harness)
+## Client mirrors
 
-| Evidence / guarantee | OpenCode | Pi |
-|---|---|---|
-| per-call usage (input, output, reasoning, cache, cost, steps) | `step_finish` events | `message_end` of each assistant message (`src/pi-events.js`); Pi's `reasoning` (a subset of `output`) is split out to keep OpenCode's meaning |
-| final text | `text` parts | text blocks of assistant messages |
-| failure | exit status, `error` event | stream: Pi **exits 0 after a failed provider call**; failure is the run not settling or its last assistant message ending `error`/`aborted` |
-| verified source reads (risk) | `tool_use` read events completed on an allowlisted path | the guard's own decision record (canonical path, validated line range) joined with `tool_execution_end` for the same call id, **and the delivered text compared with the snapshot file**: a read counts for the lines it delivered; `limit: 0` and notice-only results count for nothing; a file seen in part is reported as partial with its lines (summary section "partial reads", and a limitation), never as read |
+StudioNet's review agent is built from the `studionet` mirror of this repository and runs OpenCode. A version
+without OpenCode must not be pushed to that mirror until the client accepts Pi (operator ruling 2026-11-28).
+The `unicstay` mirror is a client mirror too. Publish through `origin` only.
+
+## Contract (what the scripts guarantee)
+
+| Evidence / guarantee | Pi |
+|---|---|
+| per-call usage (input, output, reasoning, cache, cost, steps) | `message_end` of each assistant message (`src/pi-events.js`); Pi's `reasoning` (a subset of `output`) is split out, so totals keep the meaning they had under OpenCode |
+| final text | text blocks of assistant messages |
+| failure | stream: Pi **exits 0 after a failed provider call**; failure is the run not settling or its last assistant message ending `error`/`aborted` |
+| verified source reads (risk) | the guard's own decision record (canonical path, validated line range) joined with `tool_execution_end` for the same call id, **and the delivered text compared with the snapshot file**: a read counts for the lines it delivered; `limit: 0` and notice-only results count for nothing; a file seen in part is reported as partial with its lines (summary section "partial reads", and a limitation), never as read |
 
 ## Risk-review denials on Pi
 
@@ -58,15 +65,14 @@ on the read and tool restrictions above for: the credentials of the parent runne
 GitLab token and posts with it), the checked-out clone's remote configuration (`.git/config` of the job's clone; the
 Pi process does not run there, but the runner does), files the runner writes (the snapshot, the two output files,
 `ai-output.json`), sockets mounted into the job (e.g. a container runtime socket) and service containers reachable on the
-job network. Neither harness restricts network egress. In generic (non-risk) mode the agent runs with the job's full rights.
+job network. Pi does not restrict network egress. In generic (non-risk) mode the agent runs with the job's full rights.
 
-## Unknown harness values
+## Retired and unknown harness values
 
-`AGENT_HARNESS` is validated inside the runner's error path: the merge request gets the error comment, `ai-output.json`
+`AGENT_HARNESS` (`opencode`, or any value other than unset or `pi`) is validated inside the runner's error path: the merge request gets the error comment, `ai-output.json`
 is rewritten with `success: false`, exit status 1.
 
-## Not equivalent, or not verified
+## Not verified
 
-See the slice report for the full list. In short: network egress is not restricted by either harness
-(the image-owned `public_fetch` is the only fetch tool); review quality on Pi with DeepSeek was not compared;
-Pi's default thinking level may differ from OpenCode's.
+Network egress is not restricted (the image-owned `public_fetch` is the only fetch tool); review quality on Pi with
+DeepSeek was not compared with the OpenCode era; Pi's default thinking level may differ from OpenCode's.
