@@ -9,15 +9,19 @@ export function gitSetup(context) {
     encoding: "utf8",
   });
 
-  // Set author info if provided in context
-  if (context.username && context.email) {
-    logger.info(`Configuring git user as ${context.username} <${context.email}>`);
-    execFileSync("git", ["config", "--global", "user.name", context.username], {
+  // The identity git writes commits with, the sync's pull --rebase included:
+  // a rebase that replays a local commit fails without one.
+  const identity = gitIdentity(context);
+  if (identity) {
+    logger.info(`Configuring git user as ${identity.name} <${identity.email}>`);
+    execFileSync("git", ["config", "--global", "user.name", identity.name], {
       encoding: "utf8",
     });
-    execFileSync("git", ["config", "--global", "user.email", context.email], {
+    execFileSync("git", ["config", "--global", "user.email", identity.email], {
       encoding: "utf8",
     });
+  } else if (context.username) {
+    logger.warn(`No commit email for ${context.username}; a sync that rebases will fail with "Committer identity unknown"`);
   }
 
   // Prepare credential approval input. GitHub uses the x-access-token
@@ -49,6 +53,25 @@ export function gitSetup(context) {
   execFileSync("git", ["config", "--global", "pull.rebase", "true"], {
     encoding: "utf8",
   });
+}
+
+// GitHub attributes a commit to a bot account through its noreply address,
+// <user id>+<login>@users.noreply.github.com. The GitHub workflow template
+// runs the agent as github-actions[bot] (AI_GITHUB_USERNAME), user id 41898282.
+const GITHUB_NOREPLY_EMAILS = {
+  "github-actions[bot]": "41898282+github-actions[bot]@users.noreply.github.com",
+};
+
+// The account the agent acts as: AI_GITLAB_USERNAME/AI_GITLAB_EMAIL from the
+// webhook on GitLab; on GitHub the workflow passes only the login, so the
+// email is that account's noreply address.
+export function gitIdentity(context) {
+  if (!context.username) return null;
+  if (context.email) return { name: context.username, email: context.email };
+  if (context.platform === "github" && GITHUB_NOREPLY_EMAILS[context.username]) {
+    return { name: context.username, email: GITHUB_NOREPLY_EMAILS[context.username] };
+  }
+  return null;
 }
 
 export function currentBranch() {
