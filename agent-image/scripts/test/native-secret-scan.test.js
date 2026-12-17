@@ -75,7 +75,7 @@ import { runPi, piRiskInvocation } from "../src/pi.js";
 import { renameSync, existsSync } from "node:fs";
 test("native prompt refusal happens before any model call starts",async()=>{
   const f=fixture(`console.log(JSON.stringify({DetectorName:'Github',SourceMetadata:{Data:{Filesystem:{file:'prompt.txt',line:1}}}}));process.exit(183);`);
-  const prior=process.env.PATH;
+  const prior=process.env.PATH;const priorBin=process.env.PI_BIN;
   try {
     renameSync(f.binary,join(f.root,'trufflehog'));
     // The offline catalogue check (`pi --list-models`) precedes the prompt scan; only a model run is a call.
@@ -83,7 +83,7 @@ test("native prompt refusal happens before any model call starts",async()=>{
     process.env.PATH=f.root+':'+prior;delete process.env.PI_BIN;
     await assert.rejects(runPi({reviewProfile:'risk',model:'deepseek/test',sourcePolicy:{repo:process.cwd(),allowed:['src/review.js'],excluded:[],config:''}},promptBundle([{kind:'prompt',text:'synthetic refusal'}]),{captureOutput:true}),/TruffleHog blocked/);
     assert.equal(existsSync(join(f.root,'called')),false);
-  }finally{process.env.PATH=prior;f.close();}
+  }finally{process.env.PATH=prior;if(priorBin===undefined)delete process.env.PI_BIN;else process.env.PI_BIN=priorBin;f.close();}
 });
 
 test("old/new file-directory rename paths retain separate native namespaces",()=>{

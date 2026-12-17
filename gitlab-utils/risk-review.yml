@@ -10,7 +10,8 @@ variables:
   REVIEW_SCORING: agents
   REVIEW_LANG: en
   REVIEW_AUDIENCE: self
-  # Pi model id; group/project variables and the webhook's pipeline variables outrank it.
+  # Pi model id; a group or project PI_MODEL variable outranks it. The webhook's OPENCODE_MODEL
+  # pipeline variable does not: the runner reads that deprecated alias only when PI_MODEL is empty.
   PI_MODEL: deepseek/deepseek-flash
 ai_webhook_handler:
   stage: ai
