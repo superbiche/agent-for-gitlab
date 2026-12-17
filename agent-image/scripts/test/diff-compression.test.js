@@ -63,16 +63,16 @@ test("changedLineCount counts added and removed lines", () => {
   assert.equal(estimateTokens("abcdefgh"), 2);
 });
 
-const routing = { opencodeModel: "deepseek/big", reviewProfile: "standard", reviewSmallModel: "openrouter/openai/small", reviewSmallMaxLines: 10, reviewSmallMaxFiles: 2 };
+const routing = { model: "deepseek/big", reviewProfile: "standard", reviewSmallModel: "openrouter/openai/small", reviewSmallMaxLines: 10, reviewSmallMaxFiles: 2 };
 
 test("routes small MRs to REVIEW_SMALL_MODEL", () => {
-  assert.equal(selectReviewModel(routing, { diffs: [file("a.js", patch(3))] }).opencodeModel, "openrouter/openai/small");
+  assert.equal(selectReviewModel(routing, { diffs: [file("a.js", patch(3))] }).model, "openrouter/openai/small");
 });
 
 test("keeps the default model for large MRs, risk reviews and unset routing", () => {
-  assert.equal(selectReviewModel(routing, { diffs: [file("a.js", patch(11))] }).opencodeModel, "deepseek/big");
-  assert.equal(selectReviewModel(routing, { diffs: [file("a", "+x"), file("b", "+x"), file("c", "+x")] }).opencodeModel, "deepseek/big");
-  assert.equal(selectReviewModel({ ...routing, reviewProfile: "risk" }, { diffs: [] }).opencodeModel, "deepseek/big");
-  assert.equal(selectReviewModel({ ...routing, reviewSmallModel: "" }, { diffs: [] }).opencodeModel, "deepseek/big");
-  assert.equal(selectReviewModel({ ...routing, reviewSmallModel: "nomodel" }, { diffs: [] }).opencodeModel, "deepseek/big");
+  assert.equal(selectReviewModel(routing, { diffs: [file("a.js", patch(11))] }).model, "deepseek/big");
+  assert.equal(selectReviewModel(routing, { diffs: [file("a", "+x"), file("b", "+x"), file("c", "+x")] }).model, "deepseek/big");
+  assert.equal(selectReviewModel({ ...routing, reviewProfile: "risk" }, { diffs: [] }).model, "deepseek/big");
+  assert.equal(selectReviewModel({ ...routing, reviewSmallModel: "" }, { diffs: [] }).model, "deepseek/big");
+  assert.equal(selectReviewModel({ ...routing, reviewSmallModel: "nomodel" }, { diffs: [] }).model, "deepseek/big");
 });

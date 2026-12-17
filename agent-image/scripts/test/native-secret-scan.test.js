@@ -45,13 +45,13 @@ test("head snapshot excludes detected unchanged file and reads committed bytes",
     try {
       assert.deepEqual(policy.allowed,["clean.js"]);assert.deepEqual(policy.excluded,["old.txt"]);
       assert.equal(readFileSync(join(policy.repo,"clean.js"),"utf8"),"committed");
-      const invocation=riskInvocation({opencodeModel:'deepseek/test',sourcePolicy:policy});
+      const invocation=piRiskInvocation({model:'deepseek/test',sourcePolicy:policy});
       try {
-        const config=JSON.parse(readFileSync(invocation.options.env.OPENCODE_CONFIG,'utf8'));
-        assert.equal(config.permission.read[join(policy.repo,'clean.js').slice(1)],'allow');
-        assert.equal(config.permission.read[join(repo,'clean.js').slice(1)],undefined);
-        const event=JSON.stringify({type:'tool_use',part:{tool:'read',state:{status:'completed',input:{filePath:join(policy.repo,'clean.js')}}}});
-        assert.deepEqual(parseRiskEvents(event,invocation.sourcePolicy,invocation.options.cwd).reads,['clean.js']);
+        // The guard reads only the snapshot: the policy handed to Pi names the snapshot, never the live checkout.
+        const written=JSON.parse(readFileSync(invocation.options.env.REVIEW_TOOL_POLICY,'utf8'));
+        assert.equal(written.policy.repo,policy.repo);
+        assert.notEqual(written.policy.repo,repo);
+        assert.deepEqual(written.policy.allowed,['clean.js']);
       }finally{rmSync(invocation.isolationRoot,{recursive:true,force:true});}
 
       validateRiskContext({diffs:[{new_path:"clean.js",old_path:"clean.js"}]},policy);
@@ -71,18 +71,19 @@ test("typed prompt keeps source exceptions separate and contains all review fiel
   }finally{f.close();}
 });
 
-import { runOpencode, riskInvocation, parseRiskEvents } from "../src/opencode.js";
+import { runPi, piRiskInvocation } from "../src/pi.js";
 import { renameSync, existsSync } from "node:fs";
-test("native prompt refusal happens before any provider CLI process starts",async()=>{
+test("native prompt refusal happens before any model call starts",async()=>{
   const f=fixture(`console.log(JSON.stringify({DetectorName:'Github',SourceMetadata:{Data:{Filesystem:{file:'prompt.txt',line:1}}}}));process.exit(183);`);
-  const prior=process.env.PATH;
+  const prior=process.env.PATH;const priorBin=process.env.PI_BIN;
   try {
     renameSync(f.binary,join(f.root,'trufflehog'));
-    writeFileSync(join(f.root,'opencode'),`#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(join(f.root,'called'))},'called');`,{mode:0o700});
-    process.env.PATH=f.root+':'+prior;
-    await assert.rejects(runOpencode({reviewProfile:'risk',opencodeModel:'deepseek/test',sourcePolicy:{repo:process.cwd(),allowed:['src/review.js'],excluded:[],config:''}},promptBundle([{kind:'prompt',text:'synthetic refusal'}]),{captureOutput:true}),/TruffleHog blocked/);
+    // The offline catalogue check (`pi --list-models`) precedes the prompt scan; only a model run is a call.
+    writeFileSync(join(f.root,'pi'),`#!${process.execPath}\nif(process.argv[2]==='--list-models'){console.log('provider  model');console.log('deepseek  test');process.exit(0);}\nrequire('fs').writeFileSync(${JSON.stringify(join(f.root,'called'))},'called');`,{mode:0o700});
+    process.env.PATH=f.root+':'+prior;delete process.env.PI_BIN;
+    await assert.rejects(runPi({reviewProfile:'risk',model:'deepseek/test',sourcePolicy:{repo:process.cwd(),allowed:['src/review.js'],excluded:[],config:''}},promptBundle([{kind:'prompt',text:'synthetic refusal'}]),{captureOutput:true}),/TruffleHog blocked/);
     assert.equal(existsSync(join(f.root,'called')),false);
-  }finally{process.env.PATH=prior;f.close();}
+  }finally{process.env.PATH=prior;if(priorBin===undefined)delete process.env.PI_BIN;else process.env.PI_BIN=priorBin;f.close();}
 });
 
 test("old/new file-directory rename paths retain separate native namespaces",()=>{
@@ -102,7 +103,7 @@ test("failed invocation setup cleans self-owned source snapshot",()=>{
     git('init');git('config','user.email','test@example.invalid');git('config','user.name','Test');
     writeFileSync(join(repo,'clean.js'),'clean');git('add','.');git('commit','-m','fixture');
     process.chdir(repo);process.env.PATH=f.root+':'+previous.path;process.env.TMPDIR=repo;
-    assert.throws(()=>riskInvocation({opencodeModel:'deepseek/test'}),/outside any Git worktree/);
+    assert.throws(()=>piRiskInvocation({model:'deepseek/test'}),/outside any Git worktree/);
     assert.equal(existsSync(readFileSync(record,'utf8')),false);
   }finally{
     process.chdir(previous.cwd);process.env.PATH=previous.path;

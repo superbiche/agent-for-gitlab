@@ -18,6 +18,9 @@ export async function run() {
   logger.info(`Project: ${context.projectPath || "(unknown)"}`);
   logger.info(`Triggered by: @${context.author || "unknown"}`);
   logger.info(`Branch: ${context.branch}`);
+  if (context.modelSource === "OPENCODE_MODEL") {
+    logger.warn("Model taken from OPENCODE_MODEL, a deprecated alias of PI_MODEL since OpenCode's retirement; set PI_MODEL to a Pi model id.");
+  }
 
   try {
     validateConfig(context);
@@ -46,7 +49,7 @@ export async function run() {
     const hasAnyProviderKey = validateProviderKeys();
     if (!hasAnyProviderKey) {
       logger.warn(
-        "No provider API key detected in env. opencode may fail to start unless credentials are pre-configured via 'opencode auth login'.",
+        "No provider API key detected in env. Pi will fail to call the model unless credentials are pre-configured for it.",
       );
     }
 
@@ -57,7 +60,7 @@ export async function run() {
       writeOutput(true, reviewResult);
     } else {
       const output = await runAgent(context, context.prompt, { captureOutput: true, label: "prompt" });
-      const message = output.trim() || "opencode completed without a textual response.";
+      const message = output.trim() || "The agent completed without a textual response.";
       await platform.postComment(context, message);
       writeOutput(true, {
         prompt: context.prompt,
@@ -67,7 +70,7 @@ export async function run() {
       });
     }
 
-    logger.info(`Working directory after opencode: ${process.cwd()}`);
+    logger.info(`Working directory after the agent run: ${process.cwd()}`);
     
     process.exit(0);
   } catch (error) {

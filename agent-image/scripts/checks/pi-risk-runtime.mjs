@@ -34,7 +34,7 @@ const outputs = [join(tmpdir(), `pi-probe-findings-${process.pid}.json`), join(t
 
 process.env.GITLAB_TOKEN = "CI_TOKEN_CANARY";  // present in the parent: must not reach Pi
 process.env.DEEPSEEK_API_KEY = "offline-fixture";
-const invocation = piRiskInvocation({ opencodeModel: "deepseek/deepseek-flash", sourcePolicy: { repo, allowed: ["safe.txt", "a\u00A0b.txt", "big.txt"], excluded: ["denied.txt", "a b.txt"] } });
+const invocation = piRiskInvocation({ model: "deepseek/deepseek-flash", sourcePolicy: { repo, allowed: ["safe.txt", "a\u00A0b.txt", "big.txt"], excluded: ["denied.txt", "a b.txt"] } });
 const policyFile = JSON.parse(readFileSync(invocation.options.env.REVIEW_TOOL_POLICY, "utf8"));
 policyFile.outputs = outputs;
 writeFileSync(invocation.options.env.REVIEW_TOOL_POLICY, JSON.stringify(policyFile));

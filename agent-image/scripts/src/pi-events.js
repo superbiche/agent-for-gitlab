@@ -1,5 +1,6 @@
-// Translator from Pi's `--mode json` event stream to the evidence the runner already
-// consumes from OpenCode (usage per call, final text, verified source reads, failure).
+// Translator from Pi's `--mode json` event stream to the evidence the runner consumes
+// (usage per call, final text, verified source reads, failure); the shapes are the ones
+// the runner kept from its OpenCode era, so usage records stay comparable over time.
 // Shapes recorded 2026-11-14 from Pi 1.5.2 (test/fixtures/pi-*.jsonl); reference:
 // Pi docs/json.md. Records are split on LF only, as Pi documents.
 import { readFileSync, realpathSync } from "node:fs";

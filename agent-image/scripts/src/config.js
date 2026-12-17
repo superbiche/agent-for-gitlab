@@ -1,3 +1,5 @@
+import { HARNESS, harnessError } from "./harness.js";
+
 export function validateProviderKeys() {
   const providerEnvVars = [
     "OPENAI_API_KEY",
@@ -19,7 +21,7 @@ export function validateProviderKeys() {
 }
 
 export function validateConfig(context) {
-  if (!["opencode", "pi"].includes(context.harness)) throw new Error(`Unknown AGENT_HARNESS ${JSON.stringify(context.harness)}; use "opencode" or "pi".`);
+  if (context.harness !== HARNESS) throw new Error(harnessError(context.harness));
   if (context.reviewProfile === "risk" && context.reviewScoring !== "agents") throw new Error("Risk reviews require independent scoring (REVIEW_SCORING=agents)");
   if (context.platform === "github") {
     if (!context.dryRun && !context.githubToken && !process.env.GITHUB_TOKEN) throw new Error("Missing GITHUB_TOKEN environment variable");
@@ -32,13 +34,7 @@ export function validateConfig(context) {
     }
   }
   
-  if (!context.dryRun && !context.opencodeModel) {
-    throw new Error("Missing OPENCODE_MODEL. Set to 'provider/model' (e.g. anthropic/claude-sonnet-4-20250514).");
-  }
-  
-  if (context.opencodeModel?.startsWith("azure/") && !process.env.AZURE_RESOURCE_NAME) {
-    throw new Error(
-      "OPENCODE_MODEL targets Azure, but AZURE_RESOURCE_NAME is not set. Define AZURE_RESOURCE_NAME (e.g., 'my-azure-openai').",
-    );
+  if (!context.dryRun && !context.model) {
+    throw new Error("Missing PI_MODEL. Set it to a 'provider/model' id Pi knows (`pi --list-models`), e.g. deepseek/deepseek-flash.");
   }
 }

@@ -3,7 +3,6 @@ FROM ${NODE_IMAGE}
 
 ARG GLAB_VERSION=1.102.0
 ARG GH_VERSION=2.101.0
-ARG OPENCODE_AI_VERSION=1.18.18
 
 LABEL org.opencontainers.image.source="https://github.com/Schickli/ai-code-for-gitlab" \
 	  org.opencontainers.image.title="AI GitLab Agent" \
@@ -27,13 +26,8 @@ RUN curl -fsSL -o /tmp/trufflehog.tar.gz "https://github.com/trufflesecurity/tru
     && trufflehog --version 2>&1 | grep -F '3.97.0' \
     && rm /tmp/trufflehog.tar.gz
 
-RUN npm install -g "opencode-ai@${OPENCODE_AI_VERSION}"
-
-COPY agent-image/opencode-bootstrap/ /opt/opencode-bootstrap/
-RUN cd /opt/opencode-bootstrap && npm ci --ignore-scripts --omit=dev
-
-# Pi (alternative harness, selected per job with AGENT_HARNESS=pi; OpenCode stays the
-# default). Version and integrity are pinned by agent-image/pi-bootstrap/package-lock.json;
+# Pi, the only agent harness (OpenCode was retired in K22, 2026-12-17; AGENT_HARNESS=opencode
+# fails at start). Version and integrity are pinned by agent-image/pi-bootstrap/package-lock.json;
 # nothing is fetched at job time. Pi requires Node >= 22.19, checked here so a floating
 # base image cannot silently ship an unsupported runtime.
 COPY agent-image/pi-bootstrap/ /opt/pi-bootstrap/

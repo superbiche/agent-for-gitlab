@@ -5,13 +5,17 @@
 # Required project/group variables:
 # - AI_AGENT_IMAGE: image built from this fork, not the upstream Schickli image
 # - GITLAB_TOKEN: token name only; value must be masked and have API access
-# - OPENCODE_MODEL: provider/model, for example deepseek/<model-id>
-# - DEEPSEEK_API_KEY: required when OPENCODE_MODEL uses the deepseek provider
+# - PI_MODEL: provider/model from Pi's catalogue (`pi --list-models`), for
+#   example deepseek/deepseek-flash. The webhook's OPENCODE_MODEL pipeline
+#   variable is read as a deprecated alias; PI_MODEL wins when both are set.
+# - AGENT_HARNESS: optional, unset or pi (Pi is the only harness; opencode
+#   fails at start since its retirement on 2026-12-17)
+# - DEEPSEEK_API_KEY: required when the model uses the deepseek provider
 #   (ANTHROPIC_API_KEY for anthropic/<model>, OPENROUTER_API_KEY for
 #   openrouter/<vendor>/<model>)
 #
 # Cost: the job log has one `Usage <label>:` line per model call and
-# ai-output.json carries usage.total (USD, opencode registry pricing).
+# ai-output.json carries usage.total (USD, Pi model catalogue pricing).
 #
 # Review-mode variables for StudioNet:
 # - REVIEW_MODE=excessive
@@ -30,7 +34,7 @@ stages:
 
 variables:
   # Override this in each deployment with the fork-built image that contains
-  # the runner, prompts, opencode, and glab.
+  # the runner, prompts, Pi, and glab.
   AI_AGENT_IMAGE: "ghcr.io/schickli/agent-for-gitlab/agent-image:latest"
   
 ai_webhook_handler:

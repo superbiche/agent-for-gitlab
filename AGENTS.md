@@ -9,7 +9,7 @@ GitLab comment
   -> gitlab-app webhook
   -> GitLab CI job using agent-image
   -> ai-runner
-  -> opencode + GitLab REST posting
+  -> Pi + GitLab REST posting
 ```
 
 `gitlab-app/` is treated as working webhook infrastructure for the current review-port work. The runner owns GitLab posting; do not reintroduce the custom MCP server or switch the runner to bash for review orchestration.
@@ -21,22 +21,22 @@ GitLab comment
 Review orchestration:
 
 1. Fetch MR metadata, `diff_refs`, diffs, and notes through GitLab REST.
-2. Run opencode FIND with `prompts/review/find.md`.
-3. Run opencode SCORE with `prompts/review/score.md` when `REVIEW_SCORING=agents`.
+2. Run Pi FIND with `prompts/review/find.md`.
+3. Run Pi SCORE with `prompts/review/score.md` when `REVIEW_SCORING=agents`.
 4. Filter in Node by confidence threshold.
 5. Post inline DiffNotes when positions map.
 6. Fall back to plain MR notes when inline posting fails.
 7. Post one summary note with `#note_<id>` links.
 
-Generic `@ai <anything else>` still runs opencode once and posts captured stdout.
+Generic `@ai <anything else>` still runs Pi once and posts captured stdout.
 
 ## Key Environment Variables
 
 - `DIRECT_PROMPT`
 - `OPENCODE_AGENT_PROMPT`
 - `CUSTOM_AGENT_PROMPT`
-- `OPENCODE_MODEL`
-- `AGENT_HARNESS`: `opencode` (default) or `pi`; see `docs/pi-runner.md`. `PI_MODEL` names the Pi model; `PI_BIN` overrides the `pi` binary.
+- `PI_MODEL`: the model, a `provider/model` id Pi knows. `OPENCODE_MODEL` (the webhook's name) is its deprecated alias, still read and logged; `PI_MODEL` wins.
+- `AGENT_HARNESS`: unset or `pi`. Pi is the only harness since OpenCode's retirement (K22, 2026-12-17); `opencode` or any other value fails the job at start. See `docs/pi-runner.md`. `PI_BIN` overrides the `pi` binary.
 - `GITLAB_TOKEN`
 - `CI_SERVER_HOST`
 - `CI_SERVER_URL`
@@ -58,7 +58,9 @@ Review variables:
 - `REVIEW_AUDIENCE`: `team`, `oss`, `self`; default `team`.
 - `AI_DRY_RUN`: fixture mode without GitLab or LLM calls.
 
-DeepSeek deployment uses `DEEPSEEK_API_KEY` and `OPENCODE_MODEL=deepseek/<model-id>`.
+DeepSeek deployment uses `DEEPSEEK_API_KEY` and `PI_MODEL=deepseek/deepseek-flash`.
+
+Client mirrors: the remotes `studionet` and `unicstay` are client mirrors whose images rebuild on push. StudioNet runs OpenCode: never push a Pi-only version to `studionet` until the client accepts Pi (operator ruling 2026-11-28). Publish through `origin` only.
 
 ## Build And Test
 
