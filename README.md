@@ -102,10 +102,10 @@ Each credential comes from `<NAME>_FILE` or `<NAME>`, never both. The app reads 
 
 Consumer repository secrets:
 
-- `DEEPSEEK_API_KEY`: the DeepSeek key. `OPENCODE_MODEL` is not a secret here; the webhook app sends it in the dispatch payload and the runner reads it as the deprecated alias of `PI_MODEL`. A repository variable `PI_MODEL` overrides it.
+- `DEEPSEEK_API_KEY`: the DeepSeek key. `PI_MODEL` is not a secret here; the webhook app sends `PI_MODEL` in the dispatch payload (with `OPENCODE_MODEL` as a transitional duplicate when `OPENCODE_AGENT_PROMPT` is empty). A repository variable `PI_MODEL` overrides it.
 - `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY`: optional, for `anthropic/<model>` (e.g. `anthropic/claude-sonnet-5-5`) and `openrouter/<vendor>/<model>` (e.g. `openrouter/openai/gpt-6-luna`).
 
-Switch provider with the consumer's `PI_MODEL` repository variable, or by changing `OPENCODE_MODEL` in the webhook pod's `ai-webhook-env` Secret and restarting the deployment; the id must be one Pi knows, and the consumer needs that provider's key. The `risk` profile is DeepSeek-only. The Anthropic key is the Bitwarden item "Anthropic API Key - Max Michel - Github CI Reviews" (Console organization on the Max plan's monthly API credits, spend-capped), mapped as `ANTHROPIC_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/anthropic-github-ci-reviews.env`, installed the same way as the DeepSeek key.
+Switch provider with the consumer's `PI_MODEL` repository variable, or by changing `PI_MODEL` in the webhook pod's `ai-webhook-env` Secret and restarting the deployment; the id must be one Pi knows, and the consumer needs that provider's key. The `risk` profile is DeepSeek-only. The Anthropic key is the Bitwarden item "Anthropic API Key - Max Michel - Github CI Reviews" (Console organization on the Max plan's monthly API credits, spend-capped), mapped as `ANTHROPIC_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/anthropic-github-ci-reviews.env`, installed the same way as the DeepSeek key.
 
 Every Pi call logs a `Usage <label>:` line (tokens, cache and USD cost as priced by Pi's model catalogue), and `ai-output.json` carries `usage.total` plus per-call entries, including on failed runs. A failed call is marked `complete: false` and counts only the steps it finished, so its cost is a lower bound; `usage.total.complete` says whether any call failed.
 
@@ -120,7 +120,7 @@ Do not pass `--body -`: `gh secret set` then stores the literal `-`. Check with 
 
 ## Webhook App
 
-The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the pipeline variables it forwards, including `DIRECT_PROMPT`, `OPENCODE_AGENT_PROMPT`, `OPENCODE_MODEL`, and `AI_*` values. The two `OPENCODE_*` names are the webhook's historical names; the Pi runner still reads both (`OPENCODE_MODEL` as the deprecated alias of `PI_MODEL`).
+The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the model/prompt variables it forwards: `PI_MODEL` (GitHub dispatches always send `PI_MODEL`, plus `OPENCODE_MODEL` while `OPENCODE_AGENT_PROMPT` is empty; GitLab pipelines keep `OPENCODE_MODEL` unconditionally for pinned consumer images and also send `PI_MODEL` when `PI_MODEL` is configured on the webhook), `OPENCODE_AGENT_PROMPT`, `DIRECT_PROMPT`, and `AI_*` values.
 
 Webhook variables to check for deployment:
 
@@ -130,7 +130,8 @@ Webhook variables to check for deployment:
 - `AI_GITLAB_USERNAME`
 - `AI_GITLAB_EMAIL`
 - `TRIGGER_PHRASE`, default `@ai`
-- `OPENCODE_MODEL`
+- `PI_MODEL` (preferred; falls back to `OPENCODE_MODEL` when unset)
+- `OPENCODE_MODEL` (kept for pinned GitLab consumers)
 - `OPENCODE_AGENT_PROMPT`
 
 ## Dry-run Review

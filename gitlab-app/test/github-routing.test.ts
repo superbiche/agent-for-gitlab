@@ -100,11 +100,53 @@ test("dispatches review with platform variables and reacts", async () => {
     expect(payload.AI_RESOURCE_ID).toBe("7");
     expect(payload.AI_PROJECT_PATH).toBe("owner/repo");
     expect(payload.DIRECT_PROMPT).toBe("review the diff");
+    expect(payload.PI_MODEL).toBe("azure/gpt-4.1");
+    expect(payload.OPENCODE_MODEL).toBe("azure/gpt-4.1");
     expect(reaction).toContain("/repos/owner/repo/issues/comments/55/reactions");
     // The dispatch runs as the App installation, never with a personal token.
     expect(auth).toBe("Bearer ghs_installation");
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test("GitHub dispatch prefers PI_MODEL over OPENCODE_MODEL and keeps <=10 payload keys with prompt set", async () => {
+  const original = globalThis.fetch;
+  const savedPi = process.env.PI_MODEL;
+  const savedOc = process.env.OPENCODE_MODEL;
+  const savedPrompt = process.env.OPENCODE_AGENT_PROMPT;
+  const payloads: Array<Record<string, string>> = [];
+  globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
+    const url = String(input);
+    if (url.endsWith("/access_tokens")) return tokenResponse();
+    if (url.endsWith("/dispatches")) {
+      payloads.push((JSON.parse(init?.body || "{}").client_payload || {}) as Record<string, string>);
+      return new Response("", { status: 204 });
+    }
+    if (url.includes("/reactions")) return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  try {
+    process.env.OPENCODE_MODEL = "legacy/model";
+    process.env.PI_MODEL = "openrouter/openai/gpt-6-luna";
+    delete process.env.OPENCODE_AGENT_PROMPT;
+    expect((await postGitHub(comment("@ai review"))).status).toBe(200);
+    expect(Object.keys(payloads[0]).length).toBeLessThanOrEqual(10);
+    expect(payloads[0].PI_MODEL).toBe("openrouter/openai/gpt-6-luna");
+    expect(payloads[0].OPENCODE_MODEL).toBe("openrouter/openai/gpt-6-luna");
+    expect("OPENCODE_AGENT_PROMPT" in payloads[0]).toBe(false);
+
+    process.env.OPENCODE_AGENT_PROMPT = "custom prompt";
+    expect((await postGitHub(comment("@ai review"))).status).toBe(200);
+    expect(Object.keys(payloads[1]).length).toBeLessThanOrEqual(10);
+    expect(payloads[1].PI_MODEL).toBe("openrouter/openai/gpt-6-luna");
+    expect(payloads[1].OPENCODE_AGENT_PROMPT).toBe("custom prompt");
+    expect("OPENCODE_MODEL" in payloads[1]).toBe(false);
+  } finally {
+    globalThis.fetch = original;
+    if (savedPi === undefined) delete process.env.PI_MODEL; else process.env.PI_MODEL = savedPi;
+    if (savedOc === undefined) delete process.env.OPENCODE_MODEL; else process.env.OPENCODE_MODEL = savedOc;
+    if (savedPrompt === undefined) delete process.env.OPENCODE_AGENT_PROMPT; else process.env.OPENCODE_AGENT_PROMPT = savedPrompt;
   }
 });
 

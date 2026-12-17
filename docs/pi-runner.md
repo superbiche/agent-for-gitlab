@@ -8,11 +8,12 @@ as unknown. There is no fall back.
 ## Model variables
 
 - `PI_MODEL`: the model, a `provider/model` id from Pi's catalogue (`pi --list-models`), e.g. `deepseek/deepseek-flash`.
-  A model Pi does not know fails before any model call.
-- `OPENCODE_MODEL`: deprecated alias, still read because the webhook sends it as a pipeline variable (GitLab) or in the
-  dispatch payload (GitHub), and a consumer may set nothing else. The job logs a deprecation warning when the model
-  comes from it. `PI_MODEL` wins when both are set; set `PI_MODEL` when the webhook's value is not a Pi id.
-  `REVIEW_SMALL_MODEL` is not translated.
+  A model Pi does not know fails before any model call. The GitHub webhook lane sends `PI_MODEL` in `client_payload`
+  (plus `OPENCODE_MODEL` while `OPENCODE_AGENT_PROMPT` is empty); the GitLab webhook forwards `PI_MODEL` when set on
+  the webhook and keeps `OPENCODE_MODEL` for pinned GitLab consumers.
+- `OPENCODE_MODEL`: deprecated alias, still read because pinned GitLab webhooks/consumers still send it. The job logs
+  a deprecation warning when the model comes from it. `PI_MODEL` wins when both are set; set `PI_MODEL` when the
+  webhook's value is not a Pi id. `REVIEW_SMALL_MODEL` is not translated.
 - Provider key variables (`DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...) are unchanged. Not
   supported by Pi in this image: `Z_API_KEY` (a zai provider needs a `models.json` entry), `AZURE_RESOURCE_NAME`
   (Pi's azure provider reads `AZURE_OPENAI_*`), Bedrock profiles.

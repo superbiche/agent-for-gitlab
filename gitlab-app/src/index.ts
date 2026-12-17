@@ -306,8 +306,12 @@ app.post("/webhook", async (c) => {
       : undefined,
   };
 
-  // Trigger pipeline with variables
-  const variables = {
+  // Trigger pipeline with variables.
+  // Always keep OPENCODE_MODEL so pinned GitLab consumer images (StudioNet,
+  // older Unicstay pins) receive what they read today. Only forward PI_MODEL
+  // when explicitly set on the webhook, because GitLab pipeline variables
+  // outrank group/project CI variables (e.g. Unicstay's group-level PI_MODEL).
+  const variables: Record<string, string> = {
     AI_TRIGGER: "true",
     AI_AUTHOR: authorUsername,
     AI_GITLAB_EMAIL: process.env.AI_GITLAB_EMAIL || "",
@@ -317,7 +321,8 @@ app.post("/webhook", async (c) => {
     AI_PROJECT_PATH: projectPath,
     AI_BRANCH: ref,
     AI_DISCUSSION_ID: discussionId,
-    OPENCODE_MODEL: process.env.OPENCODE_MODEL || "azure/gpt-4.1",
+    OPENCODE_MODEL: process.env.OPENCODE_MODEL || process.env.PI_MODEL || "azure/gpt-4.1",
+    ...(process.env.PI_MODEL ? { PI_MODEL: process.env.PI_MODEL } : {}),
     OPENCODE_AGENT_PROMPT: process.env.OPENCODE_AGENT_PROMPT || "",
     TRIGGER_PHRASE: triggerPhrase,
     // Preserve command routing when review is requested inside an existing thread.
@@ -445,22 +450,23 @@ app.post("/webhook/github", async (c) => {
   }
 
   const ref = body.repository?.default_branch || "main";
+  const model = process.env.PI_MODEL || process.env.OPENCODE_MODEL || "azure/gpt-4.1";
+  const agentPrompt = process.env.OPENCODE_AGENT_PROMPT || "";
   // GitHub caps repository_dispatch client_payload at 10 properties (422
-  // "No more than 10 properties are allowed" otherwise). The four dropped
-  // fields are static on this path or GitLab-only and default in the
-  // consumer workflow (github-utils/ai-agent.yml): AI_PLATFORM=github,
-  // AI_GITHUB_USERNAME=github-actions[bot], TRIGGER_PHRASE=@ai;
-  // AI_TRIGGER is only read by the GitLab CI template.
-  const variables = {
+  // "No more than 10 properties are allowed" otherwise). dispatchAgentRun adds
+  // `trigger: "ai"`, leaving 9 slots here. Send PI_MODEL as the primary key;
+  // also send the transitional OPENCODE_MODEL key whenever OPENCODE_AGENT_PROMPT
+  // is empty so un-migrated workflows keep working within the 10-property cap.
+  const variables: Record<string, string> = {
     AI_AUTHOR: authorLogin,
     AI_RESOURCE_TYPE: prNumber ? "pull_request" : "issue",
     AI_RESOURCE_ID: String(prNumber || issueNumber || ""),
     AI_PROJECT_PATH: repoFullName,
     AI_BRANCH: ref,
-    OPENCODE_MODEL: process.env.OPENCODE_MODEL || "azure/gpt-4.1",
-    OPENCODE_AGENT_PROMPT: process.env.OPENCODE_AGENT_PROMPT || "",
+    PI_MODEL: model,
     DIRECT_PROMPT: command,
     AI_TRIGGER_NOTE_ID: String(body.comment?.id || ""),
+    ...(agentPrompt ? { OPENCODE_AGENT_PROMPT: agentPrompt } : { OPENCODE_MODEL: model }),
   };
 
   try {

@@ -34,7 +34,35 @@ test("thread review preserves command and trigger note identity",async()=>{
   expect((await post(payload("@ai REVIEW retry handling"))).status).toBe(200);
   const vars=Object.fromEntries(submitted.variables.map((v:any)=>[v.key,v.value]));
   expect(vars.DIRECT_PROMPT).toBe("REVIEW retry handling");expect(vars.AI_TRIGGER_NOTE_ID).toBe("123");
+  expect(vars.OPENCODE_MODEL).toBe("azure/gpt-4.1");
+  expect("PI_MODEL" in vars).toBe(false);
  }finally{globalThis.fetch=original;}
+});
+test("GitLab webhook forwards PI_MODEL alongside OPENCODE_MODEL only when PI_MODEL is configured",async()=>{
+ const original=globalThis.fetch;
+ const savedPi=process.env.PI_MODEL;
+ const savedOc=process.env.OPENCODE_MODEL;
+ let submitted:any;
+ globalThis.fetch=(async (input:any,init:any)=>{
+  const url=String(input);
+  if (url.endsWith("/projects/7")) return Response.json({ci_config_path:".gitlab-ci.yml"});
+  if (url.includes("/repository/files/")) return new Response(approvedCI);
+  if (url.endsWith("/discussions/thread")) return Response.json({notes:[{id:123,body:"@ai review",author:{username:"operator"}}]});
+  if(url.endsWith("/pipeline")){submitted=JSON.parse(init.body);return Response.json({id:11,web_url:"https://gitlab.test/p/11"});}
+  return Response.json({id:12});
+ }) as typeof fetch;
+ try {
+  process.env.OPENCODE_MODEL="deepseek/deepseek-v4-flash";
+  process.env.PI_MODEL="deepseek/deepseek-flash";
+  expect((await post(payload("@ai review"))).status).toBe(200);
+  const vars=Object.fromEntries(submitted.variables.map((v:any)=>[v.key,v.value]));
+  expect(vars.PI_MODEL).toBe("deepseek/deepseek-flash");
+  expect(vars.OPENCODE_MODEL).toBe("deepseek/deepseek-v4-flash");
+ }finally{
+  globalThis.fetch=original;
+  if(savedPi===undefined) delete process.env.PI_MODEL; else process.env.PI_MODEL=savedPi;
+  if(savedOc===undefined) delete process.env.OPENCODE_MODEL; else process.env.OPENCODE_MODEL=savedOc;
+ }
 });
 test("unenrolled and changed CI are refused before a pipeline is created",async()=>{
  const original=globalThis.fetch;
