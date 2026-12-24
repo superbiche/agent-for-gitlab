@@ -18,6 +18,8 @@ process.env.RATE_LIMITING_ENABLED = "false";
 process.env.AI_GITHUB_USERNAME = "ai-bot";
 process.env.LOG_LEVEL = "error";
 process.env.REVIEW_ONLY = "true";
+// The model and prompt defaults are asserted below: do not take them from the shell that runs the tests.
+for (const name of ["PI_MODEL", "OPENCODE_MODEL", "AGENT_PROMPT", "OPENCODE_AGENT_PROMPT"]) delete process.env[name];
 
 // bun test shares one module cache across files: a query gives this file its own
 // server instance, started with the environment above.

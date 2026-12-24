@@ -9,6 +9,8 @@ process.env.REVIEW_ONLY="true";
 process.env.RATE_LIMITING_ENABLED="false";
 process.env.AI_GITLAB_USERNAME="ai";
 process.env.LOG_LEVEL="error";
+// The model and prompt defaults are asserted below: do not take them from the shell that runs the tests.
+for (const name of ["PI_MODEL","OPENCODE_MODEL","AGENT_PROMPT","OPENCODE_AGENT_PROMPT"]) delete process.env[name];
 const {default:app}=await import("../src/index");
 const payload=(note:string,mr=true)=>({object_kind:"note",project:{id:7,path_with_namespace:"group/repo"},user:{username:"operator"},object_attributes:{id:123,note,discussion_id:"thread"},...(mr?{merge_request:{iid:4,source_branch:"feature"}}:{issue:{iid:2,title:"issue"}})});
 const post=(body:any,secret="test-secret")=>app.fetch(new Request("http://localhost/webhook",{method:"POST",headers:{"content-type":"application/json","x-gitlab-event":"Note Hook","x-gitlab-token":secret},body:JSON.stringify(body)}));
