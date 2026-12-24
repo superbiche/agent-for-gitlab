@@ -64,6 +64,37 @@ test("GitLab webhook forwards PI_MODEL alongside OPENCODE_MODEL only when PI_MOD
   if(savedOc===undefined) delete process.env.OPENCODE_MODEL; else process.env.OPENCODE_MODEL=savedOc;
  }
 });
+test("GitLab pipelines keep OPENCODE_AGENT_PROMPT and gain AGENT_PROMPT only when it is configured",async()=>{
+ const original=globalThis.fetch;
+ const names=["AGENT_PROMPT","OPENCODE_AGENT_PROMPT"];
+ const saved=names.map(name=>[name,process.env[name]] as const);
+ let submitted:any;
+ globalThis.fetch=(async (input:any,init:any)=>{
+  const url=String(input);
+  if (url.endsWith("/projects/7")) return Response.json({ci_config_path:".gitlab-ci.yml"});
+  if (url.includes("/repository/files/")) return new Response(approvedCI);
+  if (url.endsWith("/discussions/thread")) return Response.json({notes:[{id:123,body:"@ai review",author:{username:"operator"}}]});
+  if(url.endsWith("/pipeline")){submitted=JSON.parse(init.body);return Response.json({id:13,web_url:"https://gitlab.test/p/13"});}
+  return Response.json({id:14});
+ }) as typeof fetch;
+ const sent=async(env:Record<string,string>)=>{
+  for(const name of names) delete process.env[name];
+  Object.assign(process.env,env);
+  expect((await post(payload("@ai review"))).status).toBe(200);
+  return Object.fromEntries(submitted.variables.filter((v:any)=>names.includes(v.key)).map((v:any)=>[v.key,v.value]));
+ };
+ try {
+  // What a webhook configured before AGENT_PROMPT existed sends: unchanged.
+  expect(await sent({})).toEqual({OPENCODE_AGENT_PROMPT:""});
+  expect(await sent({OPENCODE_AGENT_PROMPT:"old"})).toEqual({OPENCODE_AGENT_PROMPT:"old"});
+  // Pinned images read only the old name, so it carries the prompt here too.
+  expect(await sent({AGENT_PROMPT:"new"})).toEqual({OPENCODE_AGENT_PROMPT:"new",AGENT_PROMPT:"new"});
+  expect(await sent({OPENCODE_AGENT_PROMPT:"old",AGENT_PROMPT:"new"})).toEqual({OPENCODE_AGENT_PROMPT:"old",AGENT_PROMPT:"new"});
+ }finally{
+  globalThis.fetch=original;
+  for(const [name,value] of saved) if(value===undefined) delete process.env[name]; else process.env[name]=value;
+ }
+});
 test("unenrolled and changed CI are refused before a pipeline is created",async()=>{
  const original=globalThis.fetch;
  const calls:string[]=[];

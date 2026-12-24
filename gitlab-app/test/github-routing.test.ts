@@ -110,11 +110,12 @@ test("dispatches review with platform variables and reacts", async () => {
   }
 });
 
-test("GitHub dispatch prefers PI_MODEL over OPENCODE_MODEL and keeps <=10 payload keys with prompt set", async () => {
+test("GitHub dispatch prefers PI_MODEL over OPENCODE_MODEL, sends the prompt as AGENT_PROMPT and keeps <=10 payload keys", async () => {
   const original = globalThis.fetch;
   const savedPi = process.env.PI_MODEL;
   const savedOc = process.env.OPENCODE_MODEL;
-  const savedPrompt = process.env.OPENCODE_AGENT_PROMPT;
+  const savedPrompt = process.env.AGENT_PROMPT;
+  const savedOldPrompt = process.env.OPENCODE_AGENT_PROMPT;
   const payloads: Array<Record<string, string>> = [];
   globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
     const url = String(input);
@@ -129,24 +130,34 @@ test("GitHub dispatch prefers PI_MODEL over OPENCODE_MODEL and keeps <=10 payloa
   try {
     process.env.OPENCODE_MODEL = "legacy/model";
     process.env.PI_MODEL = "openrouter/openai/gpt-6-luna";
+    delete process.env.AGENT_PROMPT;
     delete process.env.OPENCODE_AGENT_PROMPT;
     expect((await postGitHub(comment("@ai review"))).status).toBe(200);
     expect(Object.keys(payloads[0]).length).toBeLessThanOrEqual(10);
     expect(payloads[0].PI_MODEL).toBe("openrouter/openai/gpt-6-luna");
     expect(payloads[0].OPENCODE_MODEL).toBe("openrouter/openai/gpt-6-luna");
+    expect("AGENT_PROMPT" in payloads[0]).toBe(false);
     expect("OPENCODE_AGENT_PROMPT" in payloads[0]).toBe(false);
 
-    process.env.OPENCODE_AGENT_PROMPT = "custom prompt";
-    expect((await postGitHub(comment("@ai review"))).status).toBe(200);
-    expect(Object.keys(payloads[1]).length).toBeLessThanOrEqual(10);
-    expect(payloads[1].PI_MODEL).toBe("openrouter/openai/gpt-6-luna");
-    expect(payloads[1].OPENCODE_AGENT_PROMPT).toBe("custom prompt");
-    expect("OPENCODE_MODEL" in payloads[1]).toBe(false);
+    // Configured under the old name, the new one, then both: the payload names it AGENT_PROMPT.
+    for (const [oldName, newName, sent] of [["old prompt", "", "old prompt"], ["", "new prompt", "new prompt"], ["old prompt", "new prompt", "new prompt"]]) {
+      process.env.OPENCODE_AGENT_PROMPT = oldName;
+      process.env.AGENT_PROMPT = newName;
+      expect((await postGitHub(comment("@ai review"))).status).toBe(200);
+      const payload = payloads.at(-1)!;
+      expect(Object.keys(payload).length).toBeLessThanOrEqual(10);
+      expect(payload.PI_MODEL).toBe("openrouter/openai/gpt-6-luna");
+      expect(payload.AGENT_PROMPT).toBe(sent);
+      expect("OPENCODE_AGENT_PROMPT" in payload).toBe(false);
+      expect("OPENCODE_MODEL" in payload).toBe(false);
+    }
+    expect(payloads.length).toBe(4);
   } finally {
     globalThis.fetch = original;
     if (savedPi === undefined) delete process.env.PI_MODEL; else process.env.PI_MODEL = savedPi;
     if (savedOc === undefined) delete process.env.OPENCODE_MODEL; else process.env.OPENCODE_MODEL = savedOc;
-    if (savedPrompt === undefined) delete process.env.OPENCODE_AGENT_PROMPT; else process.env.OPENCODE_AGENT_PROMPT = savedPrompt;
+    if (savedPrompt === undefined) delete process.env.AGENT_PROMPT; else process.env.AGENT_PROMPT = savedPrompt;
+    if (savedOldPrompt === undefined) delete process.env.OPENCODE_AGENT_PROMPT; else process.env.OPENCODE_AGENT_PROMPT = savedOldPrompt;
   }
 });
 
