@@ -102,7 +102,7 @@ Each credential comes from `<NAME>_FILE` or `<NAME>`, never both. The app reads 
 
 Consumer repository secrets:
 
-- `DEEPSEEK_API_KEY`: the DeepSeek key. `PI_MODEL` is not a secret here; the webhook app sends `PI_MODEL` in the dispatch payload (with `OPENCODE_MODEL` as a transitional duplicate when `OPENCODE_AGENT_PROMPT` is empty). A repository variable `PI_MODEL` overrides it.
+- `DEEPSEEK_API_KEY`: the DeepSeek key. `PI_MODEL` is not a secret here; the webhook app sends `PI_MODEL` in the dispatch payload (with `OPENCODE_MODEL` as a transitional duplicate when no agent prompt is configured). A repository variable `PI_MODEL` overrides it.
 - `ANTHROPIC_API_KEY` / `OPENROUTER_API_KEY`: optional, for `anthropic/<model>` (e.g. `anthropic/claude-sonnet-5-5`) and `openrouter/<vendor>/<model>` (e.g. `openrouter/openai/gpt-6-luna`).
 
 Switch provider with the consumer's `PI_MODEL` repository variable, or by changing `PI_MODEL` in the webhook pod's `ai-webhook-env` Secret and restarting the deployment; the id must be one Pi knows, and the consumer needs that provider's key. The `risk` profile is DeepSeek-only. The Anthropic key is the Bitwarden item "Anthropic API Key - Max Michel - Github CI Reviews" (Console organization on the Max plan's monthly API credits, spend-capped), mapped as `ANTHROPIC_GITHUB_CI_API_KEY` in `~/.config/setup-new-machines/bw-env.d/anthropic-github-ci-reviews.env`, installed the same way as the DeepSeek key.
@@ -120,7 +120,7 @@ Do not pass `--body -`: `gh secret set` then stores the literal `-`. Check with 
 
 ## Webhook App
 
-The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the model/prompt variables it forwards: `PI_MODEL` (GitHub dispatches always send `PI_MODEL`, plus `OPENCODE_MODEL` while `OPENCODE_AGENT_PROMPT` is empty; GitLab pipelines keep `OPENCODE_MODEL` unconditionally for pinned consumer images and also send `PI_MODEL` when `PI_MODEL` is configured on the webhook), `OPENCODE_AGENT_PROMPT`, `DIRECT_PROMPT`, and `AI_*` values.
+The webhook app remains in `gitlab-app/` and is not part of the review runner changes. Configure it with the GitLab URL, webhook secret, trigger phrase, bot identity, and the model/prompt variables it forwards: `PI_MODEL` (GitHub dispatches always send `PI_MODEL`, plus `OPENCODE_MODEL` while no agent prompt is configured; GitLab pipelines keep `OPENCODE_MODEL` unconditionally for pinned consumer images and also send `PI_MODEL` when `PI_MODEL` is configured on the webhook), `AGENT_PROMPT` (GitHub dispatches send the prompt under this name only, because the payload is capped at 10 properties; GitLab pipelines keep `OPENCODE_AGENT_PROMPT` and also send `AGENT_PROMPT` when it is configured on the webhook), `DIRECT_PROMPT`, and `AI_*` values.
 
 Webhook variables to check for deployment:
 
@@ -132,7 +132,8 @@ Webhook variables to check for deployment:
 - `TRIGGER_PHRASE`, default `@ai`
 - `PI_MODEL` (preferred; falls back to `OPENCODE_MODEL` when unset)
 - `OPENCODE_MODEL` (kept for pinned GitLab consumers)
-- `OPENCODE_AGENT_PROMPT`
+- `AGENT_PROMPT` (preferred; falls back to `OPENCODE_AGENT_PROMPT` when unset)
+- `OPENCODE_AGENT_PROMPT` (kept for pinned GitLab consumers)
 
 ## Dry-run Review
 

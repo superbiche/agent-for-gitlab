@@ -3,56 +3,76 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import logger from "./logger.js";
 
-export function gitSetup(context) {
-  // Set credential helper to store credentials
-  execFileSync("git", ["config", "--global", "credential.helper", "store"], {
-    encoding: "utf8",
-  });
+export function gitSetup(context, { env = process.env } = {}) {
+  const settings = [["push.autoSetupRemote", "true"], ["pull.rebase", "true"]];
 
   // The identity git writes commits with, the sync's pull --rebase included:
   // a rebase that replays a local commit fails without one.
   const identity = gitIdentity(context);
   if (identity) {
     logger.info(`Configuring git user as ${identity.name} <${identity.email}>`);
-    execFileSync("git", ["config", "--global", "user.name", identity.name], {
-      encoding: "utf8",
-    });
-    execFileSync("git", ["config", "--global", "user.email", identity.email], {
-      encoding: "utf8",
-    });
+    settings.push(["user.name", identity.name], ["user.email", identity.email]);
   } else if (context.username) {
     logger.warn(`No commit email for ${context.username}; a sync that rebases will fail with "Committer identity unknown"`);
   }
 
-  // Prepare credential approval input. GitHub uses the x-access-token
-  // username convention; the token itself is never logged.
-  const gitPassword = context.platform === "github"
+  if (isEphemeralCheckout(env)) {
+    storeGitSetup(context, settings);
+  } else {
+    Object.assign(env, runGitEnv(context, settings, env));
+  }
+  logger.info(`Configured git for host ${context.host} as user ${context.username}`);
+}
+
+// GitHub uses the x-access-token username convention; the token itself is
+// never logged.
+function gitUsername(context) {
+  return context.platform === "github" ? "x-access-token" : context.username;
+}
+
+// CI: HOME belongs to the job, and what is written there outlives the runner
+// process, so a later command of a consumer's job can still push.
+function storeGitSetup(context, settings) {
+  for (const [key, value] of [["credential.helper", "store"], ...settings]) {
+    execFileSync("git", ["config", "--global", key, value], { encoding: "utf8" });
+  }
+  const password = context.platform === "github"
     ? (context.githubToken || process.env.GITHUB_TOKEN)
     : context.gitlabToken;
-  const gitUsername = context.platform === "github" ? "x-access-token" : context.username;
-  const credentialInput = [
-    "protocol=https",
-    `host=${context.host}`,
-    `username=${gitUsername}`,
-    `password=${gitPassword}`,
-    "",
-  ].join("\n");
-
-  logger.info(`Configured git for host ${context.host} as user ${context.username}`);
-
-  // Approve credentials for git
   execFileSync("git", ["credential", "approve"], {
-    input: credentialInput,
+    input: [
+      "protocol=https",
+      `host=${context.host}`,
+      `username=${gitUsername(context)}`,
+      `password=${password}`,
+      "",
+    ].join("\n"),
     encoding: "utf8",
   });
+}
 
-  // Set additional git settings
-  execFileSync("git", ["config", "--global", "push.autoSetupRemote", "true"], {
-    encoding: "utf8",
+// Outside CI, HOME is a person's: nothing is written there and the token is
+// not stored. The same setup travels in the environment as GIT_CONFIG_*, git's
+// environment form of `-c`, so it covers every git command of this run (the
+// runner's own, and the agent's `git push`, which the runner does not launch)
+// and ends with it. The helper names the token's variable, never its value.
+// The empty helper comes first: it clears the user's own helpers for this
+// host, which git would otherwise ask to store the token once it has worked.
+function runGitEnv(context, settings, env) {
+  const tokenVariable = context.platform === "github" ? "GITHUB_TOKEN" : "GITLAB_TOKEN";
+  const helperKey = `credential.https://${context.host}.helper`;
+  const helper = `!f() { if test "$1" = get; then printf 'username=%s\\npassword=%s\\n' "$AI_GIT_USERNAME" "$${tokenVariable}"; fi; }; f`;
+  const entries = [[helperKey, ""], [helperKey, helper], ...settings];
+  const first = Number(env.GIT_CONFIG_COUNT) || 0;
+  const result = {
+    AI_GIT_USERNAME: gitUsername(context) || "oauth2",
+    GIT_CONFIG_COUNT: String(first + entries.length),
+  };
+  entries.forEach(([key, value], index) => {
+    result[`GIT_CONFIG_KEY_${first + index}`] = key;
+    result[`GIT_CONFIG_VALUE_${first + index}`] = value;
   });
-  execFileSync("git", ["config", "--global", "pull.rebase", "true"], {
-    encoding: "utf8",
-  });
+  return result;
 }
 
 // GitHub attributes a commit to a bot account through its noreply address,
@@ -81,10 +101,10 @@ export function currentBranch() {
 }
 
 // `checkout -B` and `reset --hard` discard work, so they only run in a
-// throwaway checkout. CI=true is that signal: GitLab CI and GitHub Actions set
-// it. Anywhere else (the local-test recipe run against a real checkout) the
-// runner never moves a branch pointer nor resets, and a sync it cannot
-// complete stops the run instead of working on an unknown tree.
+// throwaway checkout. CI=true is that signal: GitLab CI sets it. Anywhere else
+// (the local-test recipe run against a real checkout, and the GitHub job, whose
+// sudo drops CI) the runner never moves a branch pointer nor resets, and a sync
+// it cannot complete stops the run instead of working on an unknown tree.
 export function isEphemeralCheckout(env = process.env) {
   return env.CI === "true";
 }
@@ -237,14 +257,14 @@ export function pullWithToken(context, { env = process.env } = {}) {
   logger.info("Synced with the remote branch by reset --hard");
 }
 
+// Point origin at the project for the agent's push, with no credential in the
+// URL. set-url, not remove + add: removing a remote deletes its tracking refs
+// and every branch's upstream setting.
 function setRemote(context, cwd) {
-  // Set default remote and branch for push
   const remoteUrl = `https://${context.host}/${context.projectPath}.git`;
-  try {
-    execFileSync("git", ["remote", "remove", "origin"], { encoding: "utf8", cwd });
-  } catch { }
+  const verb = git(["remote"], cwd).split("\n").includes("origin") ? "set-url" : "add";
   logger.info(`Setting remote 'origin' to ${remoteUrl}`);
-  execFileSync("git", ["remote", "add", "origin", remoteUrl], { encoding: "utf8", cwd });
+  git(["remote", verb, "origin", remoteUrl], cwd);
 }
 
 export function isInsideGitRepo() {

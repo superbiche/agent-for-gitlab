@@ -33,7 +33,7 @@ Generic `@ai <anything else>` still runs Pi once and posts captured stdout.
 ## Key Environment Variables
 
 - `DIRECT_PROMPT`
-- `OPENCODE_AGENT_PROMPT`
+- `AGENT_PROMPT`: the webhook's base prompt. `OPENCODE_AGENT_PROMPT` is its deprecated alias, still read and logged; `AGENT_PROMPT` wins.
 - `CUSTOM_AGENT_PROMPT`
 - `PI_MODEL`: the model, a `provider/model` id Pi knows. `OPENCODE_MODEL` (the webhook's name) is its deprecated alias, still read and logged; `PI_MODEL` wins.
 - `AGENT_HARNESS`: unset or `pi`. Pi is the only harness since OpenCode's retirement (K22, 2026-12-17); `opencode` or any other value fails the job at start. See `docs/pi-runner.md`. `PI_BIN` overrides the `pi` binary.
@@ -91,3 +91,4 @@ AI_DRY_RUN=1 DIRECT_PROMPT=review AI_RESOURCE_TYPE=mr AI_RESOURCE_ID=7 node ai-r
 - Do not print secret values; use variable names only.
 - Keep review posting deterministic in Node.
 - Git sync (`agent-image/scripts/src/git.js`) runs `checkout -B` and the `reset --hard` fallback only when `CI=true`. Anywhere else, including the local-test recipe against a real checkout, it never moves a branch pointer or resets, does not switch branches from a detached HEAD that no local branch holds or during a rebase, merge, cherry-pick, revert or bisect, and a sync that fails stops the run with the git error. In CI, a sync where every attempt fails stops the run too (`handleError` posts the ❌ comment).
+- Git setup (`gitSetup`, same file) writes the global git config and stores the token in `~/.git-credentials` only when `CI=true`. Anywhere else it passes the credential helper, the identity and the push/pull settings to the run's git commands as `GIT_CONFIG_*` variables: no global config write, no token on disk, in argv or in a URL. The GitHub job takes this path, because its `sudo` drops `CI`.

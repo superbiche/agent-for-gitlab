@@ -311,6 +311,7 @@ app.post("/webhook", async (c) => {
   // older Unicstay pins) receive what they read today. Only forward PI_MODEL
   // when explicitly set on the webhook, because GitLab pipeline variables
   // outrank group/project CI variables (e.g. Unicstay's group-level PI_MODEL).
+  // OPENCODE_AGENT_PROMPT and AGENT_PROMPT follow the same rule.
   const variables: Record<string, string> = {
     AI_TRIGGER: "true",
     AI_AUTHOR: authorUsername,
@@ -323,7 +324,8 @@ app.post("/webhook", async (c) => {
     AI_DISCUSSION_ID: discussionId,
     OPENCODE_MODEL: process.env.OPENCODE_MODEL || process.env.PI_MODEL || "azure/gpt-4.1",
     ...(process.env.PI_MODEL ? { PI_MODEL: process.env.PI_MODEL } : {}),
-    OPENCODE_AGENT_PROMPT: process.env.OPENCODE_AGENT_PROMPT || "",
+    OPENCODE_AGENT_PROMPT: process.env.OPENCODE_AGENT_PROMPT || process.env.AGENT_PROMPT || "",
+    ...(process.env.AGENT_PROMPT ? { AGENT_PROMPT: process.env.AGENT_PROMPT } : {}),
     TRIGGER_PHRASE: triggerPhrase,
     // Preserve command routing when review is requested inside an existing thread.
     DIRECT_PROMPT: /^review\b/i.test(directPrompt) ? directPrompt : aggregatedPrompt,
@@ -451,12 +453,14 @@ app.post("/webhook/github", async (c) => {
 
   const ref = body.repository?.default_branch || "main";
   const model = process.env.PI_MODEL || process.env.OPENCODE_MODEL || "azure/gpt-4.1";
-  const agentPrompt = process.env.OPENCODE_AGENT_PROMPT || "";
+  const agentPrompt = process.env.AGENT_PROMPT || process.env.OPENCODE_AGENT_PROMPT || "";
   // GitHub caps repository_dispatch client_payload at 10 properties (422
   // "No more than 10 properties are allowed" otherwise). dispatchAgentRun adds
-  // `trigger: "ai"`, leaving 9 slots here. Send PI_MODEL as the primary key;
-  // also send the transitional OPENCODE_MODEL key whenever OPENCODE_AGENT_PROMPT
-  // is empty so un-migrated workflows keep working within the 10-property cap.
+  // `trigger: "ai"`, leaving 9 slots here: eight fixed and one that carries
+  // AGENT_PROMPT when a prompt is configured, else the transitional
+  // OPENCODE_MODEL key for un-migrated workflows. There is no room to send the
+  // prompt under its old name too: a workflow must read AGENT_PROMPT before
+  // this webhook is deployed with a prompt.
   const variables: Record<string, string> = {
     AI_AUTHOR: authorLogin,
     AI_RESOURCE_TYPE: prNumber ? "pull_request" : "issue",
@@ -466,7 +470,7 @@ app.post("/webhook/github", async (c) => {
     PI_MODEL: model,
     DIRECT_PROMPT: command,
     AI_TRIGGER_NOTE_ID: String(body.comment?.id || ""),
-    ...(agentPrompt ? { OPENCODE_AGENT_PROMPT: agentPrompt } : { OPENCODE_MODEL: model }),
+    ...(agentPrompt ? { AGENT_PROMPT: agentPrompt } : { OPENCODE_MODEL: model }),
   };
 
   try {

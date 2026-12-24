@@ -1,8 +1,8 @@
 import { DEFAULT_MAX_DIFF_TOKENS } from "./diff-compression.js";
 
 export function buildContext() {
-  // Combine prompts: webhook (OPENCODE_AGENT_PROMPT) + pipeline (CUSTOM_AGENT_PROMPT)
-  const webhookAppPrompt = process.env.OPENCODE_AGENT_PROMPT || "";
+  // Combine prompts: webhook (AGENT_PROMPT) + pipeline (CUSTOM_AGENT_PROMPT)
+  const { webhookAppPrompt, agentPromptSource } = agentPromptSetting(process.env);
   const pipelinePrompt = process.env.CUSTOM_AGENT_PROMPT || "";
   let combinedPrompt = "";
   if (webhookAppPrompt && pipelinePrompt) {
@@ -39,6 +39,7 @@ export function buildContext() {
     // Shared by reference with routed model contexts; one entry per model call.
     usage: [],
     agentPrompt: combinedPrompt,
+    agentPromptSource,
     gitlabToken: process.env.GITLAB_TOKEN,
     githubToken: process.env.GITHUB_TOKEN,
     host: process.env.CI_SERVER_HOST || (isGitHub ? "github.com" : "gitlab.com"),
@@ -97,4 +98,13 @@ function modelSetting(env) {
   if (env.PI_MODEL) return { model: env.PI_MODEL, modelSource: "PI_MODEL" };
   if (env.OPENCODE_MODEL) return { model: env.OPENCODE_MODEL, modelSource: "OPENCODE_MODEL" };
   return { model: undefined, modelSource: undefined };
+}
+
+// AGENT_PROMPT is the webhook's base prompt. OPENCODE_AGENT_PROMPT is its deprecated alias,
+// still read because GitLab webhooks send it. AGENT_PROMPT wins when both are set; an empty
+// value counts as unset (the GitLab webhook sends the alias empty when it has no prompt).
+function agentPromptSetting(env) {
+  if (env.AGENT_PROMPT) return { webhookAppPrompt: env.AGENT_PROMPT, agentPromptSource: "AGENT_PROMPT" };
+  if (env.OPENCODE_AGENT_PROMPT) return { webhookAppPrompt: env.OPENCODE_AGENT_PROMPT, agentPromptSource: "OPENCODE_AGENT_PROMPT" };
+  return { webhookAppPrompt: "", agentPromptSource: undefined };
 }

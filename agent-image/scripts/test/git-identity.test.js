@@ -9,13 +9,14 @@ import { gitIdentity, gitSetup, pullWithToken } from "../src/git.js";
 // The GitHub job (github-utils/ai-agent.yml) passes AI_GITHUB_USERNAME and no
 // email. Its pull --rebase replays the PR branch's commits onto the remote
 // branch, which writes commits, so git needs a committer identity there.
-// Here gitSetup writes into a throwaway global config, the commits of the
-// world carry their own identity on the command line, and
+// That job has no CI variable (sudo resets it), so gitSetup configures git
+// through the environment here. HOME and the global config are throwaway, the
+// commits of the world carry their own identity on the command line, and
 // user.useConfigOnly stands for the runner, where git cannot guess one.
 const root = realpathSync(mkdtempSync(join(tmpdir(), "git-identity-")));
 const globalConfig = join(root, "gitconfig");
 writeFileSync(globalConfig, "[user]\n\tuseConfigOnly = true\n");
-for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]) {
+for (const name of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "CI"]) {
   delete process.env[name];
 }
 Object.assign(process.env, {
@@ -90,8 +91,8 @@ test("without a committer identity, the sync's rebase of a branch behind its bas
 test("on GitHub, gitSetup gives the agent's account a committer identity and the sync rebases the branch", () => {
   writeFileSync(globalConfig, "[user]\n\tuseConfigOnly = true\n");
   gitSetup(githubContext);
-  assert.equal(git(root, "config", "--global", "user.name"), "github-actions[bot]");
-  assert.equal(git(root, "config", "--global", "user.email"), "41898282+github-actions[bot]@users.noreply.github.com");
+  assert.equal(git(root, "config", "user.name"), "github-actions[bot]");
+  assert.equal(git(root, "config", "user.email"), "41898282+github-actions[bot]@users.noreply.github.com");
   const { clone, remoteSha } = behindBranch("with");
   inDir(clone, () => pullWithToken(githubContext, { env: {} }));
   assert.equal(git(clone, "rev-parse", "HEAD~1"), remoteSha);

@@ -96,6 +96,9 @@ const mutations = [
   ["opencode-model-alias", "src/context.js", 'if (env.OPENCODE_MODEL) return', "if (false) return"],
   ["pi-model-precedence", "src/context.js", 'if (env.PI_MODEL) return { model: env.PI_MODEL, modelSource: "PI_MODEL" };\n', ""],
   ["opencode-model-deprecation-log", "src/runner.js", 'if (context.modelSource === "OPENCODE_MODEL") {', "if (false) {"],
+  ["agent-prompt-alias", "src/context.js", 'if (env.OPENCODE_AGENT_PROMPT) return', "if (false) return"],
+  ["agent-prompt-precedence", "src/context.js", 'if (env.AGENT_PROMPT) return { webhookAppPrompt: env.AGENT_PROMPT, agentPromptSource: "AGENT_PROMPT" };\n', ""],
+  ["agent-prompt-deprecation-log", "src/runner.js", 'if (context.agentPromptSource === "OPENCODE_AGENT_PROMPT") {', "if (false) {"],
   ["model-known", "src/pi.js", "if (!listed.includes(model)) throw", "if (false) throw"],
 ];
 
