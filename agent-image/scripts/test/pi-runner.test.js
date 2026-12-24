@@ -378,6 +378,45 @@ test("a job that names its model only through OPENCODE_MODEL logs the deprecatio
     assert.equal(JSON.parse(readFileSync(artifact, "utf8")).success, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+const PROMPT_VARIABLES = ["AGENT_PROMPT", "OPENCODE_AGENT_PROMPT", "CUSTOM_AGENT_PROMPT"];
+function promptContext(env) {
+  const saved = PROMPT_VARIABLES.map(name => [name, process.env[name]]);
+  try {
+    for (const name of PROMPT_VARIABLES) env[name] === undefined ? delete process.env[name] : (process.env[name] = env[name]);
+    const { agentPrompt, agentPromptSource } = buildContext();
+    return [agentPrompt, agentPromptSource];
+  } finally { for (const [name, value] of saved) value === undefined ? delete process.env[name] : (process.env[name] = value); }
+}
+test("AGENT_PROMPT names the webhook's prompt; OPENCODE_AGENT_PROMPT is still read as its deprecated alias", () => {
+  assert.deepEqual(promptContext({ AGENT_PROMPT: "new" }), ["new", "AGENT_PROMPT"]);
+  assert.deepEqual(promptContext({ OPENCODE_AGENT_PROMPT: "old" }), ["old", "OPENCODE_AGENT_PROMPT"]);
+  assert.deepEqual(promptContext({ AGENT_PROMPT: "new", OPENCODE_AGENT_PROMPT: "old" }), ["new", "AGENT_PROMPT"]);
+  // A workflow maps a payload key that was not sent to an empty string.
+  assert.deepEqual(promptContext({ AGENT_PROMPT: "", OPENCODE_AGENT_PROMPT: "old" }), ["old", "OPENCODE_AGENT_PROMPT"]);
+  assert.deepEqual(promptContext({ AGENT_PROMPT: "", OPENCODE_AGENT_PROMPT: "" }), ["", undefined]);
+  // The pipeline's additions follow the webhook's prompt under either name.
+  for (const name of ["AGENT_PROMPT", "OPENCODE_AGENT_PROMPT"]) {
+    assert.equal(promptContext({ [name]: "base", CUSTOM_AGENT_PROMPT: "extra" })[0], "base\n\n---\n# Pipeline Additions\nextra");
+  }
+});
+test("the job logs the prompt alias as deprecated only when the prompt comes from it, and never the prompt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "alias-prompt-"));
+  try {
+    const log = env => {
+      const result = spawnSync(process.execPath, [fileURLToPath(new URL("../ai-runner.js", import.meta.url))], {
+        cwd: dir, encoding: "utf8",
+        env: { PATH: process.env.PATH, PI_MODEL: "deepseek/deepseek-flash", AI_DRY_RUN: "1", AI_OUTPUT_PATH: join(dir, "ai-output.json"), DIRECT_PROMPT: "review", AI_RESOURCE_TYPE: "mr", AI_RESOURCE_ID: "7", ...env },
+      });
+      assert.equal(result.status, 0, result.stderr + result.stdout);
+      return result.stdout + result.stderr;
+    };
+    const alias = log({ OPENCODE_AGENT_PROMPT: "prompt-text" });
+    assert.equal(alias.match(/OPENCODE_AGENT_PROMPT, a deprecated alias of AGENT_PROMPT/g)?.length, 1);
+    assert.doesNotMatch(alias, /prompt-text/);
+    assert.doesNotMatch(log({ AGENT_PROMPT: "new" }), /OPENCODE_AGENT_PROMPT/);
+    assert.doesNotMatch(log({ AGENT_PROMPT: "new", OPENCODE_AGENT_PROMPT: "old" }), /OPENCODE_AGENT_PROMPT/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test("AGENT_HARNESS=opencode ends in the runner's error path with the retirement message", () => {
   const dir = mkdtempSync(join(tmpdir(), "retired-harness-"));
   const artifact = join(dir, "ai-output.json");

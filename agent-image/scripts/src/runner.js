@@ -21,6 +21,9 @@ export async function run() {
   if (context.modelSource === "OPENCODE_MODEL") {
     logger.warn("Model taken from OPENCODE_MODEL, a deprecated alias of PI_MODEL since OpenCode's retirement; set PI_MODEL to a Pi model id.");
   }
+  if (context.agentPromptSource === "OPENCODE_AGENT_PROMPT") {
+    logger.warn("Agent prompt taken from OPENCODE_AGENT_PROMPT, a deprecated alias of AGENT_PROMPT; set AGENT_PROMPT instead.");
+  }
 
   try {
     validateConfig(context);

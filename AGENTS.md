@@ -33,7 +33,7 @@ Generic `@ai <anything else>` still runs Pi once and posts captured stdout.
 ## Key Environment Variables
 
 - `DIRECT_PROMPT`
-- `OPENCODE_AGENT_PROMPT`
+- `AGENT_PROMPT`: the webhook's base prompt. `OPENCODE_AGENT_PROMPT` is its deprecated alias, still read and logged; `AGENT_PROMPT` wins.
 - `CUSTOM_AGENT_PROMPT`
 - `PI_MODEL`: the model, a `provider/model` id Pi knows. `OPENCODE_MODEL` (the webhook's name) is its deprecated alias, still read and logged; `PI_MODEL` wins.
 - `AGENT_HARNESS`: unset or `pi`. Pi is the only harness since OpenCode's retirement (K22, 2026-12-17); `opencode` or any other value fails the job at start. See `docs/pi-runner.md`. `PI_BIN` overrides the `pi` binary.

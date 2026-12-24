@@ -9,7 +9,7 @@ as unknown. There is no fall back.
 
 - `PI_MODEL`: the model, a `provider/model` id from Pi's catalogue (`pi --list-models`), e.g. `deepseek/deepseek-flash`.
   A model Pi does not know fails before any model call. The GitHub webhook lane sends `PI_MODEL` in `client_payload`
-  (plus `OPENCODE_MODEL` while `OPENCODE_AGENT_PROMPT` is empty); the GitLab webhook forwards `PI_MODEL` when set on
+  (plus `OPENCODE_MODEL` while no agent prompt is configured); the GitLab webhook forwards `PI_MODEL` when set on
   the webhook and keeps `OPENCODE_MODEL` for pinned GitLab consumers.
 - `OPENCODE_MODEL`: deprecated alias, still read because pinned GitLab webhooks/consumers still send it. The job logs
   a deprecation warning when the model comes from it. `PI_MODEL` wins when both are set; set `PI_MODEL` when the
@@ -23,6 +23,14 @@ the workflow passes through its `--preserve-env` list. The runner image must car
 v5 and later (infra `servers/lugus/infra/arc/runner-image-ai/`).
 
 Pin back: pin an image tag or digest from before the retirement; that is the only way back to OpenCode.
+
+## Prompt variables
+
+- `AGENT_PROMPT`: the webhook's base prompt, placed before the request. The GitHub webhook lane sends it in
+  `client_payload`; the GitLab webhook forwards it when it is set on the webhook.
+- `OPENCODE_AGENT_PROMPT`: deprecated alias, still read because the GitLab webhook keeps sending it to pinned consumers.
+  The job logs a deprecation warning when the prompt comes from it. `AGENT_PROMPT` wins when both are set.
+- `CUSTOM_AGENT_PROMPT`: the pipeline's additions, appended to either.
 
 ## Client mirrors
 
