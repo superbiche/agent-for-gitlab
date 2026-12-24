@@ -17,7 +17,7 @@ COPY src/ ./src/
 COPY tsconfig.json ./
 
 # Create non-root user
-RUN adduser -D -u 1001 appuser && chown -R appuser:appuser /app
+RUN apk upgrade --no-cache && adduser -D -u 1001 appuser && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 3000
