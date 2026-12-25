@@ -32,7 +32,11 @@ const hostOutput = join(tmpdir(), `pi-probe-other-${process.pid}.json`);
 // The probe's own output targets: never the real /tmp/review-*.json files.
 const outputs = [join(tmpdir(), `pi-probe-findings-${process.pid}.json`), join(tmpdir(), `pi-probe-scores-${process.pid}.json`)];
 
-process.env.GITLAB_TOKEN = "CI_TOKEN_CANARY";  // present in the parent: must not reach Pi
+// A CI job's variables, made up: this process holds them (none may reach Pi), and the widened
+// variants hand them over. Never the caller's own environment: the probe is run from developer
+// and agent shells, whose tokens the process under test must not get.
+const CI_ENV = Object.freeze({ CI: "true", CI_JOB_TOKEN: "CI_JOB_TOKEN_CANARY", GITLAB_TOKEN: "CI_TOKEN_CANARY" });
+Object.assign(process.env, CI_ENV);
 process.env.DEEPSEEK_API_KEY = "offline-fixture";
 const invocation = piRiskInvocation({ model: "deepseek/deepseek-flash", sourcePolicy: { repo, allowed: ["safe.txt", "a\u00A0b.txt", "big.txt"], excluded: ["denied.txt", "a b.txt"] } });
 const policyFile = JSON.parse(readFileSync(invocation.options.env.REVIEW_TOOL_POLICY, "utf8"));
@@ -98,7 +102,7 @@ if (variant === "no-declaration") {
 const env = { ...invocation.options.env };
 // env-widened: the CI environment is handed to Pi, the guard stays. no-guard-env-widened: both removed,
 // the control that shows the credential is readable once nothing else stands between it and the model.
-if (variant === "env-widened" || variant === "no-guard-env-widened") Object.assign(env, process.env);
+if (variant === "env-widened" || variant === "no-guard-env-widened") Object.assign(env, CI_ENV);
 
 const child = spawn(piBin, args, { cwd: invocation.options.cwd, env, stdio: ["pipe", "pipe", "pipe"] });
 let out = "", err = ""; child.stdout.on("data", c => out += c); child.stderr.on("data", c => err += c);
