@@ -1,16 +1,20 @@
 // Mutation check for the Pi runner: each entry removes ONE named mechanism from a copy of
 // the sources and the Pi tests must then fail. A mechanism whose removal leaves the tests
 // green is not tested. Usage: node verification/pi-mutations.mjs   (exit 1 on a survivor)
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { piDist } from "./pi-dist.js";
 
 const scripts = fileURLToPath(new URL("..", import.meta.url));
-// The path-rule and native-read tests compare against the installed Pi; without it a mutant of those
-// rules would survive for the wrong reason, so the run refuses to start.
-if (!process.env.PI_DIST && !existsSync(join(scripts, "../pi-bootstrap/node_modules"))) { console.error("PI_DIST (or an installed agent-image/pi-bootstrap) is required"); process.exit(2); }
+// The path-rule and native-read tests compare against the installed Pi; without it they skip and a
+// mutant of those rules survives for the wrong reason, so the run refuses to start. The copies leave
+// node_modules out: each is told where that install is (PI_DIST) and fails without it.
+const dist = piDist();
+if (!dist) { console.error("PI_DIST (or an installed agent-image/pi-bootstrap) is required"); process.exit(2); }
+const testEnv = { ...process.env, PI_DIST: resolve(dist), REQUIRE_PI_DIST: "1" };
 // The tests call `git log` in the working directory, so each copy is a throwaway repository.
 function makeCopy() {
   const copy = mkdtempSync(join(tmpdir(), "pi-mutation-"));
@@ -105,7 +109,7 @@ const mutations = [
 // Control: the unmutated copy must pass, or "killed" would only mean "the copy is broken".
 {
   const copy = makeCopy();
-  const baseline = spawnSync(process.execPath, ["--test", "test/pi-runner.test.js", "test/pi-path-rules.test.js", "test/pi-native-read.test.js"], { cwd: work(copy), encoding: "utf8" });
+  const baseline = spawnSync(process.execPath, ["--test", "test/pi-runner.test.js", "test/pi-path-rules.test.js", "test/pi-native-read.test.js"], { cwd: work(copy), env: testEnv, encoding: "utf8" });
   rmSync(copy, { recursive: true, force: true });
   if (baseline.status !== 0) { console.log("baseline copy fails its own tests; mutation results would mean nothing"); process.exit(2); }
   console.log("baseline  unmutated copy passes");
@@ -117,7 +121,7 @@ for (const [name, file, find, replace] of mutations) {
     const path = join(work(copy), file), text = readFileSync(path, "utf8");
     if (!text.includes(find)) { console.log(`STALE    ${name}: pattern not found in ${file}`); survivors++; continue; }
     writeFileSync(path, text.replace(find, replace));
-    const result = spawnSync(process.execPath, ["--test", "test/pi-runner.test.js", "test/pi-path-rules.test.js", "test/pi-native-read.test.js"], { cwd: work(copy), encoding: "utf8" });
+    const result = spawnSync(process.execPath, ["--test", "test/pi-runner.test.js", "test/pi-path-rules.test.js", "test/pi-native-read.test.js"], { cwd: work(copy), env: testEnv, encoding: "utf8" });
     const killed = result.status !== 0;
     if (!killed) survivors++;
     console.log(`${killed ? "killed  " : "SURVIVED"} ${name}`);
