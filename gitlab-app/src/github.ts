@@ -229,6 +229,53 @@ export async function addReaction(params: {
   }
 }
 
+export const ALLOWED_GITHUB_AUTHOR_ASSOCIATIONS = new Set([
+  "OWNER",
+  "MEMBER",
+  "COLLABORATOR",
+]);
+
+export interface GitHubCommenter {
+  login?: string;
+  type?: string;
+  authorAssociation?: string;
+}
+
+export interface GitHubCommenterAuthResult {
+  allowed: boolean;
+  reason?: "missing-author" | "bot" | "not-in-allowlist" | "untrusted-association";
+}
+
+// Authorize a GitHub commenter before dispatching a repository_dispatch run.
+// Fails closed when author login or author_association is missing, and blocks
+// GitHub Bot accounts to prevent bot loops. When GITHUB_ALLOWED_USERS is set
+// (comma-separated logins, case-insensitive), only those logins are allowed.
+export function checkGitHubCommenterPermission(
+  commenter: GitHubCommenter,
+  allowedUsersEnv: string | undefined = process.env.GITHUB_ALLOWED_USERS
+): GitHubCommenterAuthResult {
+  const login = commenter.login?.trim() || "";
+  if (!login) return { allowed: false, reason: "missing-author" };
+  if (commenter.type?.toLowerCase() === "bot") {
+    return { allowed: false, reason: "bot" };
+  }
+  if (allowedUsersEnv !== undefined && allowedUsersEnv !== "") {
+    const allowlist = new Set(
+      allowedUsersEnv
+        .split(",")
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean)
+    );
+    return allowlist.has(login.toLowerCase())
+      ? { allowed: true }
+      : { allowed: false, reason: "not-in-allowlist" };
+  }
+  if (commenter.authorAssociation && ALLOWED_GITHUB_AUTHOR_ASSOCIATIONS.has(commenter.authorAssociation)) {
+    return { allowed: true };
+  }
+  return { allowed: false, reason: "untrusted-association" };
+}
+
 export function sanitizeBranchName(title: string): string {
   return title
     .toLowerCase()

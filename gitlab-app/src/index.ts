@@ -12,6 +12,7 @@ import {
 import {
   dispatchAgentRun,
   addReaction as addGitHubReaction,
+  checkGitHubCommenterPermission,
   configureGitHubApp,
   loadGitHubAppConfig,
   pullRequestHeadBranch,
@@ -405,7 +406,12 @@ app.post("/webhook/github", async (c) => {
 
   const body = JSON.parse(rawBody) as {
     action?: string;
-    comment?: { id: number; body?: string; user?: { login?: string } };
+    comment?: {
+      id: number;
+      body?: string;
+      author_association?: string;
+      user?: { login?: string; type?: string };
+    };
     issue?: { number?: number; title?: string; pull_request?: unknown };
     pull_request?: { number?: number };
     repository?: { full_name?: string; default_branch?: string };
@@ -435,9 +441,28 @@ app.post("/webhook/github", async (c) => {
     return c.text("disabled");
   }
 
-  if (process.env.AI_GITHUB_USERNAME && process.env.AI_GITHUB_USERNAME === authorLogin) {
+  if (
+    process.env.AI_GITHUB_USERNAME &&
+    process.env.AI_GITHUB_USERNAME.toLowerCase() === authorLogin.toLowerCase()
+  ) {
     logger.warn("Ignoring self-triggered GitHub comment");
     return c.text("self-trigger");
+  }
+
+  const permission = checkGitHubCommenterPermission({
+    login: authorLogin,
+    type: body.comment?.user?.type,
+    authorAssociation: body.comment?.author_association,
+  });
+  if (!permission.allowed) {
+    logger.warn("Ignoring GitHub comment from unauthorized commenter", {
+      author: authorLogin,
+      authorType: body.comment?.user?.type,
+      authorAssociation: body.comment?.author_association,
+      reason: permission.reason,
+      repo: repoFullName,
+    });
+    return c.text("unauthorized-commenter");
   }
 
   const directMatch = note.match(new RegExp(`${triggerPhrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+(.*)`, "is"));

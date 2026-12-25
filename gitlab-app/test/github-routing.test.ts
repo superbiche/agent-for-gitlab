@@ -18,8 +18,8 @@ process.env.RATE_LIMITING_ENABLED = "false";
 process.env.AI_GITHUB_USERNAME = "ai-bot";
 process.env.LOG_LEVEL = "error";
 process.env.REVIEW_ONLY = "true";
-// The model and prompt defaults are asserted below: do not take them from the shell that runs the tests.
-for (const name of ["PI_MODEL", "OPENCODE_MODEL", "AGENT_PROMPT", "OPENCODE_AGENT_PROMPT"]) delete process.env[name];
+// The model, prompt, and commenter allowlist defaults are asserted below: do not take them from the shell that runs the tests.
+for (const name of ["PI_MODEL", "OPENCODE_MODEL", "AGENT_PROMPT", "OPENCODE_AGENT_PROMPT", "GITHUB_ALLOWED_USERS"]) delete process.env[name];
 
 // bun test shares one module cache across files: a query gives this file its own
 // server instance, started with the environment above.
@@ -36,9 +36,22 @@ const tokenResponse = () =>
     status: 201,
   });
 
-const comment = (text: string, pr = true) => ({
+const comment = (
+  text: string,
+  pr = true,
+  commentOverrides: {
+    author_association?: string;
+    user?: { login?: string; type?: string };
+  } = {}
+) => ({
   action: "created",
-  comment: { id: 55, body: text, user: { login: "operator" } },
+  comment: {
+    id: 55,
+    body: text,
+    author_association: "OWNER",
+    user: { login: "operator", type: "User" },
+    ...commentOverrides,
+  },
   issue: pr ? { number: 7, title: "PR title", pull_request: {} } : { number: 3, title: "Issue" },
   repository: { full_name: "owner/repo", default_branch: "main" },
 });
@@ -83,9 +96,159 @@ test("review-only refuses generic and issue commands", async () => {
 });
 
 test("ignores self-triggered comments", async () => {
-  const body = comment("@ai review");
-  body.comment.user.login = "ai-bot";
-  expect(await (await postGitHub(body)).text()).toContain("self-trigger");
+  for (const login of ["ai-bot", "AI-Bot"]) {
+    const body = comment("@ai review", true, { user: { login, type: "User" } });
+    expect(await (await postGitHub(body)).text()).toContain("self-trigger");
+  }
+});
+
+test("allows OWNER, MEMBER, and COLLABORATOR commenters on issue and review comments", async () => {
+  for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+    const issueRun = await dispatched(
+      (url) => (url === PULL_URL ? pullResponse() : undefined),
+      comment("@ai review", true, { author_association: association })
+    );
+    expect(issueRun.status).toBe(200);
+    expect(issueRun.calls).toContain("https://api.github.com/repos/owner/repo/dispatches");
+
+    const reviewRun = await dispatched(
+      (url) => (url === PULL_URL ? pullResponse() : undefined),
+      {
+        action: "created",
+        comment: { id: 57, body: "@ai review", author_association: association, user: { login: "maintainer", type: "User" } },
+        pull_request: { number: 7 },
+        repository: { full_name: "owner/repo", default_branch: "main" },
+      },
+      "pull_request_review_comment"
+    );
+    expect(reviewRun.status).toBe(200);
+    expect(reviewRun.calls).toContain("https://api.github.com/repos/owner/repo/dispatches");
+  }
+});
+
+test("rejects untrusted author associations, missing association, missing login, and Bot accounts before any API call", async () => {
+  const original = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls += 1;
+    throw new Error("unauthorized commenter must not trigger any outbound GitHub API call");
+  }) as typeof fetch;
+  try {
+    const deniedAssociations: Array<string | undefined> = [
+      "NONE",
+      "CONTRIBUTOR",
+      "FIRST_TIME_CONTRIBUTOR",
+      "FIRST_TIMER",
+      "MANNEQUIN",
+      "",
+      "owner",
+      "ADMIN",
+      undefined,
+    ];
+    for (const association of deniedAssociations) {
+      const res = await postGitHub(comment("@ai review", true, { author_association: association }));
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("unauthorized-commenter");
+
+      const reviewRes = await postGitHub(
+        {
+          action: "created",
+          comment: {
+            id: 58,
+            body: "@ai review",
+            ...(association !== undefined ? { author_association: association } : {}),
+            user: { login: "stranger", type: "User" },
+          },
+          pull_request: { number: 7 },
+          repository: { full_name: "owner/repo", default_branch: "main" },
+        },
+        "pull_request_review_comment"
+      );
+      expect(reviewRes.status).toBe(200);
+      expect(await reviewRes.text()).toBe("unauthorized-commenter");
+    }
+
+    // Bot accounts are denied even if they carry an otherwise-allowed association.
+    for (const association of ["OWNER", "COLLABORATOR"]) {
+      const botRes = await postGitHub(
+        comment("@ai review", true, {
+          author_association: association,
+          user: { login: "some-app[bot]", type: "Bot" },
+        })
+      );
+      expect(botRes.status).toBe(200);
+      expect(await botRes.text()).toBe("unauthorized-commenter");
+    }
+
+    // Missing or empty commenter login is denied.
+    for (const user of [{}, { login: "" }, { login: "   " }]) {
+      const missingRes = await postGitHub(comment("@ai review", true, { user }));
+      expect(missingRes.status).toBe(200);
+      expect(await missingRes.text()).toBe("unauthorized-commenter");
+    }
+
+    expect(fetchCalls).toBe(0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("GITHUB_ALLOWED_USERS restricts triggering commenters to the explicit allowlist (case-insensitive, fail-closed)", async () => {
+  const savedAllowlist = process.env.GITHUB_ALLOWED_USERS;
+  try {
+    process.env.GITHUB_ALLOWED_USERS = "Trusted-User, operator ";
+
+    // Listed login is allowed even when author_association is CONTRIBUTOR or NONE.
+    const allowed = await dispatched(
+      (url) => (url === PULL_URL ? pullResponse() : undefined),
+      comment("@ai review", true, {
+        author_association: "CONTRIBUTOR",
+        user: { login: "trusted-user", type: "User" },
+      })
+    );
+    expect(allowed.status).toBe(200);
+    expect(allowed.calls).toContain("https://api.github.com/repos/owner/repo/dispatches");
+
+    // Unlisted login is denied even when author_association is OWNER, with no API call.
+    const denied = await dispatched(
+      () => {
+        throw new Error("should not call GitHub");
+      },
+      comment("@ai review", true, {
+        author_association: "OWNER",
+        user: { login: "other-owner", type: "User" },
+      })
+    );
+    expect(denied.status).toBe(200);
+    expect(denied.calls).toEqual([]);
+
+    // Bot accounts remain blocked even if listed.
+    process.env.GITHUB_ALLOWED_USERS = "some-app[bot], ai-bot";
+    const botDenied = await dispatched(
+      () => {
+        throw new Error("should not call GitHub");
+      },
+      comment("@ai review", true, {
+        author_association: "OWNER",
+        user: { login: "some-app[bot]", type: "Bot" },
+      })
+    );
+    expect(botDenied.status).toBe(200);
+    expect(botDenied.calls).toEqual([]);
+
+    // Self-trigger still takes precedence over GITHUB_ALLOWED_USERS.
+    const selfRes = await postGitHub(comment("@ai review", true, { user: { login: "ai-bot", type: "User" } }));
+    expect(await selfRes.text()).toBe("self-trigger");
+
+    // Non-empty whitespace/comma allowlist fails closed.
+    process.env.GITHUB_ALLOWED_USERS = " , ";
+    const emptyListRes = await postGitHub(comment("@ai review"));
+    expect(emptyListRes.status).toBe(200);
+    expect(await emptyListRes.text()).toBe("unauthorized-commenter");
+  } finally {
+    if (savedAllowlist === undefined) delete process.env.GITHUB_ALLOWED_USERS;
+    else process.env.GITHUB_ALLOWED_USERS = savedAllowlist;
+  }
 });
 
 test("dispatches review with platform variables and reacts", async () => {
@@ -197,7 +360,7 @@ test("reacts to inline review comments without posting a comment", async () => {
   try {
     const body = {
       action: "created",
-      comment: { id: 56, body: "@ai review", user: { login: "operator" } },
+      comment: { id: 56, body: "@ai review", author_association: "OWNER", user: { login: "operator", type: "User" } },
       pull_request: { number: 7 },
       repository: { full_name: "owner/repo", default_branch: "main" },
     };
