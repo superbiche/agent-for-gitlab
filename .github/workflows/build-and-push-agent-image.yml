@@ -28,12 +28,12 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
           package-manager-cache: false
@@ -49,6 +49,26 @@ jobs:
           REQUIRE_PI_DIST: "1"
         run: node --test
 
+      - name: Review dry-run smoke test
+        working-directory: agent-image/scripts
+        env:
+          AI_DRY_RUN: "1"
+          DIRECT_PROMPT: review
+          AI_RESOURCE_TYPE: mr
+          AI_RESOURCE_ID: "7"
+        run: node ai-runner.js
+
+      - name: Pi risk-review runtime probe
+        working-directory: agent-image/scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          PI_BIN="$PWD/../pi-bootstrap/node_modules/.bin/pi"
+          for variant in full project-open no-guard no-guard-env-widened env-widened no-declaration; do
+            echo "=== pi-risk-runtime: $variant ==="
+            PI_BIN="$PI_BIN" node checks/pi-risk-runtime.mjs "$variant"
+          done
+
   docker:
     needs: test
     # Self-hosted on the lugus ARC pool (infra servers/lugus/infra/arc): the
@@ -57,7 +77,7 @@ jobs:
     runs-on: agent-for-gitlab-ci
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Compute image name (lowercase)
         shell: bash
@@ -70,7 +90,7 @@ jobs:
       # Runner pods have no Docker daemon: build on the in-cluster rootless
       # buildkitd (buildx remote driver over mTLS).
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: remote
           endpoint: tcp://buildkitd.gh-ci.svc.cluster.local:1234
@@ -81,7 +101,7 @@ jobs:
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.repository_owner }}
@@ -89,7 +109,7 @@ jobs:
 
       - name: Extract metadata (tags, labels)
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
@@ -100,7 +120,7 @@ jobs:
 
       - name: Build and push
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./agent-image/Dockerfile
