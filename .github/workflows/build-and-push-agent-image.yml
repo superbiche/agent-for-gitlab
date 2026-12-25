@@ -20,7 +20,37 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    # GitHub-hosted: free on this public repository and needs no secret, so it
+    # also runs on fork pull requests, and keeps npm code off the self-hosted pool.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # The Pi the image ships: the path-rule and delivered-lines tests compare with it.
+      - name: Install the pinned Pi
+        working-directory: agent-image/pi-bootstrap
+        run: npm ci --ignore-scripts --omit=dev
+
+      - name: Runner tests
+        working-directory: agent-image/scripts
+        env:
+          REQUIRE_PI_DIST: "1"
+        run: node --test
+
   docker:
+    needs: test
     # Self-hosted on the lugus ARC pool (infra servers/lugus/infra/arc): the
     # scale-set name is the only valid label. Fork PRs never reach it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository

@@ -18,7 +18,41 @@ permissions:
   packages: write
 
 jobs:
+  test:
+    # GitHub-hosted: free on this public repository and needs no secret, so it
+    # also runs on fork pull requests, and keeps npm code off the self-hosted pool.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: gitlab-app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # The image runs oven/bun:1-alpine.
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.x
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Webhook tests
+        run: bun test
+
   docker:
+    needs: test
     # Self-hosted on the lugus ARC pool (infra servers/lugus/infra/arc): the
     # scale-set name is the only valid label. Fork PRs never reach it.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
