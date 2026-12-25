@@ -43,6 +43,22 @@ const comment = (text: string, pr = true) => ({
   repository: { full_name: "owner/repo", default_branch: "main" },
 });
 
+// GET /pulls/{n}: an open pull request whose head is a branch of this repository unless a test says otherwise.
+const pullResponse = (pull: { state?: string; headRepo?: string | null; ref?: string } = {}) =>
+  new Response(
+    JSON.stringify({
+      state: pull.state ?? "open",
+      head: {
+        ref: pull.ref ?? "feature/pr-head",
+        sha: "headsha",
+        repo: pull.headRepo === null ? null : { full_name: pull.headRepo ?? "owner/repo" },
+      },
+      base: { ref: "main", repo: { full_name: "owner/repo" } },
+    }),
+    { status: 200 }
+  );
+const PULL_URL = "https://api.github.com/repos/owner/repo/pulls/7";
+
 const postGitHub = (body: unknown, event = "issue_comment", sig?: string) => {
   const { raw, sig: good } = signed(body);
   return app.fetch(
@@ -80,6 +96,7 @@ test("dispatches review with platform variables and reacts", async () => {
   globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
     const url = String(input);
     if (url.endsWith("/app/installations/123/access_tokens")) return tokenResponse();
+    if (url === PULL_URL) return pullResponse();
     if (url.endsWith("/dispatches")) {
       auth = (init as { headers?: Record<string, string> })?.headers?.Authorization;
       dispatch = { url, body: JSON.parse(init?.body || "{}") };
@@ -101,6 +118,7 @@ test("dispatches review with platform variables and reacts", async () => {
     expect(payload.AI_RESOURCE_TYPE).toBe("pull_request");
     expect(payload.AI_RESOURCE_ID).toBe("7");
     expect(payload.AI_PROJECT_PATH).toBe("owner/repo");
+    expect(payload.AI_BRANCH).toBe("feature/pr-head");
     expect(payload.DIRECT_PROMPT).toBe("review the diff");
     expect(payload.PI_MODEL).toBe("azure/gpt-4.1");
     expect(payload.OPENCODE_MODEL).toBe("azure/gpt-4.1");
@@ -122,6 +140,7 @@ test("GitHub dispatch prefers PI_MODEL over OPENCODE_MODEL, sends the prompt as 
   globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
     const url = String(input);
     if (url.endsWith("/access_tokens")) return tokenResponse();
+    if (url === PULL_URL) return pullResponse();
     if (url.endsWith("/dispatches")) {
       payloads.push((JSON.parse(init?.body || "{}").client_payload || {}) as Record<string, string>);
       return new Response("", { status: 204 });
@@ -170,6 +189,7 @@ test("reacts to inline review comments without posting a comment", async () => {
     const url = String(input);
     if (url.endsWith("/access_tokens")) return tokenResponse();
     calls.push(url);
+    if (url === PULL_URL) return pullResponse();
     if (url.endsWith("/dispatches")) return new Response("", { status: 204 });
     if (url.includes("/reactions")) return new Response(JSON.stringify({ id: 1 }), { status: 201 });
     throw new Error(`unexpected ${url}`);
@@ -183,10 +203,82 @@ test("reacts to inline review comments without posting a comment", async () => {
     };
     expect((await postGitHub(body, "pull_request_review_comment")).status).toBe(200);
     expect(calls).toEqual([
+      PULL_URL,
       "https://api.github.com/repos/owner/repo/dispatches",
       "https://api.github.com/repos/owner/repo/pulls/comments/56/reactions",
     ]);
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+// Posts one comment against a stubbed GitHub and returns what was dispatched and answered.
+async function dispatched(
+  github: (url: string) => Response | undefined,
+  body: unknown = comment("@ai review"),
+  event = "issue_comment"
+) {
+  const original = globalThis.fetch;
+  const calls: string[] = [];
+  let branch: string | undefined;
+  globalThis.fetch = (async (input: unknown, init?: { body?: string }) => {
+    const url = String(input);
+    if (url.endsWith("/access_tokens")) return tokenResponse();
+    calls.push(url);
+    if (url.endsWith("/dispatches")) {
+      branch = (JSON.parse(init?.body || "{}").client_payload as Record<string, string>).AI_BRANCH;
+      return new Response("", { status: 204 });
+    }
+    if (url.includes("/reactions")) return new Response(JSON.stringify({ id: 1 }), { status: 201 });
+    const response = github(url);
+    if (response) return response;
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  try {
+    const response = await postGitHub(body, event);
+    return { status: response.status, branch, calls };
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
+const BRANCH_URL = "https://api.github.com/repos/owner/repo/git/ref/heads/feature/pr-head";
+const branchAt = (sha: string) => new Response(JSON.stringify({ object: { sha } }), { status: 200 });
+
+test("a fork's head is never named to the workflow: the run stays on the default branch", async () => {
+  // A fork may name its branch like one of this repository's: neither it nor the fork is sent.
+  for (const pull of [{ headRepo: "stranger/repo" }, { headRepo: "stranger/repo", ref: "release" }, { headRepo: null }]) {
+    const run = await dispatched(url => (url === PULL_URL ? pullResponse(pull) : undefined));
+    expect(run.branch).toBe("main");
+  }
+});
+
+test("a closed pull request uses its head only while the branch still holds it", async () => {
+  const closed = (branch: Response) =>
+    dispatched(url => (url === PULL_URL ? pullResponse({ state: "closed" }) : url === BRANCH_URL ? branch : undefined));
+  expect((await closed(branchAt("headsha"))).branch).toBe("feature/pr-head");
+  expect((await closed(branchAt("moved-on"))).branch).toBe("main");
+  expect((await closed(new Response("{}", { status: 404 }))).branch).toBe("main");
+});
+
+test("an unreadable pull request or branch dispatches nothing", async () => {
+  const lookup = await dispatched(url => (url === PULL_URL ? new Response("{}", { status: 403 }) : undefined));
+  expect(lookup.status).toBe(500);
+  expect(lookup.calls).toEqual([PULL_URL]);
+  const branch = await dispatched(url =>
+    url === PULL_URL ? pullResponse({ state: "closed" }) : url === BRANCH_URL ? new Response("{}", { status: 502 }) : undefined
+  );
+  expect(branch.status).toBe(500);
+  expect(branch.calls).toEqual([PULL_URL, BRANCH_URL]);
+});
+
+test("an issue comment reads no pull request and uses the default branch", async () => {
+  process.env.REVIEW_ONLY = "false";
+  try {
+    const run = await dispatched(() => undefined, comment("@ai explain this", false));
+    expect(run.branch).toBe("main");
+    expect(run.calls[0]).toEndWith("/dispatches");
+  } finally {
+    process.env.REVIEW_ONLY = "true";
   }
 });

@@ -279,9 +279,12 @@ export function isInsideGitRepo() {
   }
 }
 
-export function cloneRepository(cloneUrl, targetDir) {
+// A fresh clone starts on the branch the run is for. Cloned on the default
+// branch and then synced, a pull request head would have the default branch's
+// newer commits replayed on top of it.
+export function cloneRepository(cloneUrl, targetDir, branch) {
   logger.start(`Cloning repository into ${targetDir}...`);
-  execFileSync("git", ["clone", cloneUrl, targetDir], {
+  execFileSync("git", ["clone", ...(branch ? ["--branch", branch] : []), cloneUrl, targetDir], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"]
   });
@@ -296,7 +299,7 @@ export function setupLocalRepository(context) {
     logger.info(`Using existing checkout at ${targetDir}`);
   } else {
     const baseUrl = `https://${context.host}/${context.projectPath}.git`;
-    cloneRepository(baseUrl, targetDir);
+    cloneRepository(baseUrl, targetDir, context.branch);
     process.chdir(targetDir);
   }
 

@@ -143,6 +143,37 @@ async function githubFetch(url: string, init: { method: string; body?: string })
   return (await call()).response;
 }
 
+// The branch an agent run checks out for a comment on a pull request: the pull
+// request's own head branch, when that branch lives in this repository. The
+// consumer workflow holds secrets, so a fork's code is never named to it.
+// Undefined (a fork, a deleted fork, or a closed pull request whose head branch
+// is gone or has moved on) leaves the run on the default branch.
+export async function pullRequestHeadBranch(
+  owner: string,
+  repo: string,
+  pullNumber: number
+): Promise<string | undefined> {
+  const repoUrl = `${apiBase()}/repos/${owner}/${repo}`;
+  const response = await githubFetch(`${repoUrl}/pulls/${pullNumber}`, { method: "GET" });
+  if (!response.ok) throw new Error(`GitHub pull request lookup failed: ${response.status}`);
+  const pull = (await response.json()) as {
+    state?: string;
+    head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
+    base?: { repo?: { full_name?: string } };
+  };
+  const { ref, sha, repo: headRepo } = pull.head ?? {};
+  const baseName = pull.base?.repo?.full_name;
+  if (!ref || !baseName || headRepo?.full_name !== baseName) return undefined;
+  // An open pull request's head branch exists by definition.
+  if (pull.state === "open") return ref;
+  const refPath = ref.split("/").map(encodeURIComponent).join("/");
+  const branch = await githubFetch(`${repoUrl}/git/ref/heads/${refPath}`, { method: "GET" });
+  if (branch.status === 404) return undefined;
+  if (!branch.ok) throw new Error(`GitHub branch lookup failed: ${branch.status}`);
+  const found = (await branch.json()) as { object?: { sha?: string } };
+  return found.object?.sha === sha ? ref : undefined;
+}
+
 export interface DispatchVariables {
   [key: string]: string;
 }

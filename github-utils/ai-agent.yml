@@ -59,6 +59,8 @@ jobs:
       AI_RESOURCE_TYPE: ${{ github.event.client_payload.AI_RESOURCE_TYPE }}
       AI_RESOURCE_ID: ${{ github.event.client_payload.AI_RESOURCE_ID }}
       AI_PROJECT_PATH: ${{ github.event.client_payload.AI_PROJECT_PATH }}
+      # The head branch of a pull request from this repository, else the default
+      # branch: the webhook never names a fork's code to this job.
       AI_BRANCH: ${{ github.event.client_payload.AI_BRANCH }}
       AI_TRIGGER_NOTE_ID: ${{ github.event.client_payload.AI_TRIGGER_NOTE_ID }}
       DIRECT_PROMPT: ${{ github.event.client_payload.DIRECT_PROMPT }}

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureBranch, pullWithToken } from "../src/git.js";
+import { ensureBranch, pullWithToken, setupLocalRepository } from "../src/git.js";
 
 // Each world is a bare "remote" plus a working clone. The runner builds
 // https://<host>/<project>.git; an insteadOf rule in the clone's own config
@@ -284,5 +284,73 @@ test("a rebase --abort that fails stops the run in and out of CI, and CI does no
     } finally {
       w.dispose();
     }
+  }
+});
+
+// The GitHub job starts outside any repository and clones for the branch the webhook named.
+// The default branch has moved on since the pull request head was cut from it.
+function cloneWorld() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "git-clone-")));
+  const remote = join(root, "remote.git");
+  const seed = join(root, "seed");
+  git(root, "init", "-q", "--bare", "-b", "main", remote);
+  mkdirSync(seed);
+  git(seed, "init", "-q", "-b", "main");
+  commit(seed, "file.txt", "base\n", "base");
+  git(seed, "checkout", "-q", "-b", "pr/head");
+  const head = commit(seed, "pr.txt", "pull request\n", "pr work");
+  git(seed, "checkout", "-q", "main");
+  const main = commit(seed, "main.txt", "moved on\n", "later work on main");
+  git(seed, "push", "-q", remote, "main", "pr/head");
+  const previous = { cwd: process.cwd(), ci: process.env.CI };
+  delete process.env.CI;
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+    GIT_CONFIG_VALUE_0: `https://${context.host}/${context.projectPath}.git`,
+  });
+  const checkoutDir = join(root, "repo");
+  return {
+    checkoutDir,
+    head,
+    main,
+    setup(branch) {
+      setupLocalRepository({ ...context, branch, checkoutDir });
+      return { branch: git(checkoutDir, "rev-parse", "--abbrev-ref", "HEAD"), sha: git(checkoutDir, "rev-parse", "HEAD") };
+    },
+    dispose() {
+      process.chdir(previous.cwd);
+      if (previous.ci !== undefined) process.env.CI = previous.ci;
+      for (const name of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) delete process.env[name];
+      rmSync(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a fresh clone for a pull request head is exactly that head, not the default branch replayed on it", () => {
+  const w = cloneWorld();
+  try {
+    assert.deepEqual(w.setup("pr/head"), { branch: "pr/head", sha: w.head });
+    assert.equal(existsSync(join(w.checkoutDir, "main.txt")), false);
+  } finally {
+    w.dispose();
+  }
+});
+
+test("a fresh clone for the default branch is its tip", () => {
+  const w = cloneWorld();
+  try {
+    assert.deepEqual(w.setup("main"), { branch: "main", sha: w.main });
+  } finally {
+    w.dispose();
+  }
+});
+
+test("a fresh clone for a branch the repository does not hold stops the run", () => {
+  const w = cloneWorld();
+  try {
+    assert.throws(() => w.setup("gone"), /Remote branch gone not found/);
+  } finally {
+    w.dispose();
   }
 });

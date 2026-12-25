@@ -14,6 +14,7 @@ import {
   addReaction as addGitHubReaction,
   configureGitHubApp,
   loadGitHubAppConfig,
+  pullRequestHeadBranch,
 } from "./github";
 import { limitByUser } from "./limiter";
 import { logger } from "./logger";
@@ -451,7 +452,7 @@ app.post("/webhook/github", async (c) => {
     return c.text("rate-limited");
   }
 
-  const ref = body.repository?.default_branch || "main";
+  const defaultBranch = body.repository?.default_branch || "main";
   const model = process.env.PI_MODEL || process.env.OPENCODE_MODEL || "azure/gpt-4.1";
   const agentPrompt = process.env.AGENT_PROMPT || process.env.OPENCODE_AGENT_PROMPT || "";
   // GitHub caps repository_dispatch client_payload at 10 properties (422
@@ -461,19 +462,28 @@ app.post("/webhook/github", async (c) => {
   // OPENCODE_MODEL key for un-migrated workflows. There is no room to send the
   // prompt under its old name too: a workflow must read AGENT_PROMPT before
   // this webhook is deployed with a prompt.
-  const variables: Record<string, string> = {
-    AI_AUTHOR: authorLogin,
-    AI_RESOURCE_TYPE: prNumber ? "pull_request" : "issue",
-    AI_RESOURCE_ID: String(prNumber || issueNumber || ""),
-    AI_PROJECT_PATH: repoFullName,
-    AI_BRANCH: ref,
-    PI_MODEL: model,
-    DIRECT_PROMPT: command,
-    AI_TRIGGER_NOTE_ID: String(body.comment?.id || ""),
-    ...(agentPrompt ? { AGENT_PROMPT: agentPrompt } : { OPENCODE_MODEL: model }),
-  };
-
   try {
+    // A comment on a pull request runs on that pull request's head; an issue
+    // comment, and a head this repository does not hold, on the default branch.
+    const headBranch = prNumber ? await pullRequestHeadBranch(owner, repo, prNumber) : undefined;
+    const ref = headBranch ?? defaultBranch;
+    if (prNumber && !headBranch) {
+      logger.info("Pull request head is not a branch of this repository; the run uses the default branch", {
+        repo: repoFullName,
+        pr: prNumber,
+      });
+    }
+    const variables: Record<string, string> = {
+      AI_AUTHOR: authorLogin,
+      AI_RESOURCE_TYPE: prNumber ? "pull_request" : "issue",
+      AI_RESOURCE_ID: String(prNumber || issueNumber || ""),
+      AI_PROJECT_PATH: repoFullName,
+      AI_BRANCH: ref,
+      PI_MODEL: model,
+      DIRECT_PROMPT: command,
+      AI_TRIGGER_NOTE_ID: String(body.comment?.id || ""),
+      ...(agentPrompt ? { AGENT_PROMPT: agentPrompt } : { OPENCODE_MODEL: model }),
+    };
     await dispatchAgentRun(owner, repo, variables);
     logger.info("GitHub agent run dispatched", { repo: repoFullName, pr: prNumber, issue: issueNumber });
     if (body.comment?.id) {
