@@ -34,7 +34,7 @@ COPY agent-image/pi-bootstrap/ /opt/pi-bootstrap/
 RUN node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<19)) { console.error("Pi needs Node >= 22.19, got "+process.version); process.exit(1); }' \
 	&& cd /opt/pi-bootstrap && npm ci --ignore-scripts --omit=dev \
 	&& ln -s /opt/pi-bootstrap/node_modules/.bin/pi /usr/local/bin/pi \
-	&& test "$(pi --version)" = "1.5.2"
+	&& test "$(pi --version)" = "1.10.0"
 
 # Copy runner sources
 WORKDIR /opt/agent
